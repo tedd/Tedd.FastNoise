@@ -1,0 +1,103 @@
+{
+  "revision": "0d01ca1146171457bed761fe089ef1ec8ab12080",
+  "priorityClass": "High",
+  "launcherPriorityClass": "High",
+  "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+  "logicalProcessors": 32,
+  "beforeRunCpuPercent": 6.816888,
+  "durationSeconds": 15.504928,
+  "exitCode": 0,
+  "activity": [
+    {
+      "elapsedSeconds": 1.0161798,
+      "totalCpuPercent": 10.866765,
+      "benchmarkCpuPercent": 3.5580675141225973,
+      "estimatedCompetingCpuPercent": 7.308697508155235
+    },
+    {
+      "elapsedSeconds": 2.0364062,
+      "totalCpuPercent": 3.4380155,
+      "benchmarkCpuPercent": 3.3023460527976924,
+      "estimatedCompetingCpuPercent": 0.13566940817032513
+    },
+    {
+      "elapsedSeconds": 3.0446411,
+      "totalCpuPercent": 13.166685,
+      "benchmarkCpuPercent": 3.099476124065929,
+      "estimatedCompetingCpuPercent": 10.067208980304187
+    },
+    {
+      "elapsedSeconds": 4.0526519,
+      "totalCpuPercent": 4.9145536,
+      "benchmarkCpuPercent": 3.148605277840278,
+      "estimatedCompetingCpuPercent": 1.765948364432671
+    },
+    {
+      "elapsedSeconds": 5.0572452,
+      "totalCpuPercent": 8.438032,
+      "benchmarkCpuPercent": 4.034204065466096,
+      "estimatedCompetingCpuPercent": 4.403828084802459
+    },
+    {
+      "elapsedSeconds": 6.06167,
+      "totalCpuPercent": 11.131549,
+      "benchmarkCpuPercent": 3.6945896795857665,
+      "estimatedCompetingCpuPercent": 7.436959201944996
+    },
+    {
+      "elapsedSeconds": 7.0693521,
+      "totalCpuPercent": 10.118524,
+      "benchmarkCpuPercent": 3.1496323344435733,
+      "estimatedCompetingCpuPercent": 6.9688912632737114
+    },
+    {
+      "elapsedSeconds": 8.0734056,
+      "totalCpuPercent": 10.473985,
+      "benchmarkCpuPercent": 4.182265935032349,
+      "estimatedCompetingCpuPercent": 6.291718783290405
+    },
+    {
+      "elapsedSeconds": 9.0788139,
+      "totalCpuPercent": 12.339133,
+      "benchmarkCpuPercent": 6.022118078794451,
+      "estimatedCompetingCpuPercent": 6.3170151838398265
+    },
+    {
+      "elapsedSeconds": 10.0940017,
+      "totalCpuPercent": 11.918821,
+      "benchmarkCpuPercent": 3.4149315771919255,
+      "estimatedCompetingCpuPercent": 8.503889757646942
+    },
+    {
+      "elapsedSeconds": 11.100455,
+      "totalCpuPercent": 9.948242,
+      "benchmarkCpuPercent": 3.1534777867984523,
+      "estimatedCompetingCpuPercent": 6.794764400701547
+    },
+    {
+      "elapsedSeconds": 12.1042901,
+      "totalCpuPercent": 7.313706,
+      "benchmarkCpuPercent": 3.1130610993777768,
+      "estimatedCompetingCpuPercent": 4.2006448217953185
+    },
+    {
+      "elapsedSeconds": 13.1147818,
+      "totalCpuPercent": 5.7900786,
+      "benchmarkCpuPercent": 3.962334623827195,
+      "estimatedCompetingCpuPercent": 1.8277440161569358
+    },
+    {
+      "elapsedSeconds": 14.121245,
+      "totalCpuPercent": 10.461488,
+      "benchmarkCpuPercent": 3.1049322021907986,
+      "estimatedCompetingCpuPercent": 7.356555567889767
+    },
+    {
+      "elapsedSeconds": 15.1259038,
+      "totalCpuPercent": 1.1542736,
+      "benchmarkCpuPercent": 5.20038183610197,
+      "estimatedCompetingCpuPercent": 0.0
+    }
+  ],
+  "note": "High process priority; background applications remained running. Competing CPU is estimated as total system CPU minus benchmark CPU over sampled intervals."
+}
