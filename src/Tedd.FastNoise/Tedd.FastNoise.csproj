@@ -23,7 +23,7 @@
     <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>
     <RepositoryUrl>https://github.com/tedd/Tedd.FastNoise.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageReleaseNotes>Parallel bulk procedural evaluation, specialized OpenSimplex2 graph sampling, and elimination of noise-stack layers overwritten by Replace. Preserves exact outputs, arithmetic precision, and LOD behavior.</PackageReleaseNotes>
+    <PackageReleaseNotes>SIMD point batches: GetNoise over caller-supplied coordinate spans in 2D and 3D, bit-identical to single-point sampling. Lets callers with irregular coordinates, such as voxel runs along an arbitrary axis, leave the scalar path without changing any output.</PackageReleaseNotes>
 
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>

@@ -324,6 +324,18 @@ float v2 = noise.GetNoise(x, y);
 float v3 = noise.GetNoise(x, y, z);
 ```
 
+### Sampling many points
+
+```csharp
+noise.GetNoise(xs, ys, destination);       // one value per (xs[i], ys[i])
+noise.GetNoise(xs, ys, zs, destination);   // one value per (xs[i], ys[i], zs[i])
+```
+
+For points that do not form a regular grid, or that must match coordinates you compute yourself: a
+voxel run along an arbitrary axis, a scaled axis, positions converted from integers. Every value is
+bit-identical to the single-point call for the same coordinates, computed in SIMD groups on the
+calling thread. A region fill remains the better choice for whole grids and volumes.
+
 ### Filling a region
 
 ```csharp

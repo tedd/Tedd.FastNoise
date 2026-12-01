@@ -1,0 +1,22 @@
+<!-- Purpose: drive Forcecraft Earth terrain generation as a DotNetLab workload against a selectable checkout. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TieredPGO>true</TieredPGO>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <AssemblyName>FnxHarness</AssemblyName>
+    <!-- Pass -p:ForecraftRoot=<Forcecraft checkout> and -p:DotNetLabDirectory=<installed DotNetLab bin>. -->
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(ForecraftRoot)/src/Tedd.Forcecraft.WorldGeneration/Tedd.Forcecraft.WorldGeneration.csproj" />
+    <Reference Include="Tedd.DotNetLab.Harness" HintPath="$(DotNetLabDirectory)/Tedd.DotNetLab.Harness.dll" />
+    <Reference Include="Tedd.DotNetLab.Contracts" HintPath="$(DotNetLabDirectory)/Tedd.DotNetLab.Contracts.dll" />
+    <Reference Include="Tedd.DotNetLab.Transport.Local" HintPath="$(DotNetLabDirectory)/Tedd.DotNetLab.Transport.Local.dll" />
+  </ItemGroup>
+</Project>
