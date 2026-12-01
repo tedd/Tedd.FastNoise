@@ -12,8 +12,8 @@ jobs:
     name: build and test (linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       # Not the solution: the designer targets net10.0-windows and cannot build here.
@@ -25,7 +25,7 @@ jobs:
       - run: dotnet test src/Tedd.FastNoise.Gpu.Tests -c Release
       - run: dotnet pack src/Tedd.FastNoise -c Release -o artifacts/packages
       - run: dotnet pack src/Tedd.FastNoise.Gpu -c Release -o artifacts/packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: artifacts/packages/*
@@ -37,8 +37,8 @@ jobs:
     name: test (arm64)
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - run: dotnet test src/Tedd.FastNoise.Tests -c Release
@@ -47,8 +47,8 @@ jobs:
     name: test (windows, with designer)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - run: dotnet build src/Tedd.FastNoise.slnx -c Release
@@ -61,8 +61,8 @@ jobs:
     runs-on: windows-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
             10.0.x
