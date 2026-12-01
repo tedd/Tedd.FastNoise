@@ -37,7 +37,7 @@ candidate run and the reverse.
 | LOD 5 (stride 32) | 22.3 | 64.3 | inconclusive | bimodal runs in both arms |
 
 FastNoise time per native operation, from the capture shares above and below: about 994 ms before (69.9 %) and
-about 158 ms after (51.2 %), a ratio of about 6.3. This figure combines two separately measured quantities and
+about 162 ms after (52.4 %), a ratio of about 6.1. This figure combines two separately measured quantities and
 carries the uncertainty of both.
 
 ## Limits
