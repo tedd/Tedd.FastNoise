@@ -25,6 +25,7 @@ public sealed class CompiledNoiseStack
     private readonly LayerPlan[] _plans;
     private readonly LodPolicy _lod;
     private readonly bool _allLayersHaveWideKernels;
+    private readonly ResolvedLayer[] _unitLayers;
 
     /// <summary>Cache for the common case: the same step used over and over, so resolve level of detail once.</summary>
     private readonly Dictionary<float, ResolvedLayer[]> _resolvedByStep = [];
@@ -63,6 +64,9 @@ public sealed class CompiledNoiseStack
                 _allLayersHaveWideKernels = false;
             }
         }
+        // Why: every scalar point uses the same immutable unit-step plan. Terrain workers
+        // can share it without entering the per-spacing cache for every sample.
+        _unitLayers = ResolveStep(1f);
     }
 
     /// <summary>Number of layers in the compiled stack, before any level-of-detail culling.</summary>
@@ -124,14 +128,14 @@ public sealed class CompiledNoiseStack
     /// <param name="x">World X.</param>
     /// <param name="y">World Y.</param>
     public float GetNoise(float x, float y)
-        => StackFill.Evaluate2<ScalarOps, float, int>(Resolve(1f), x, y);
+        => StackFill.Evaluate2<ScalarOps, float, int>(_unitLayers, x, y);
 
     /// <summary>Samples the whole stack at one 3D point, at full detail.</summary>
     /// <param name="x">World X.</param>
     /// <param name="y">World Y.</param>
     /// <param name="z">World Z.</param>
     public float GetNoise(float x, float y, float z)
-        => StackFill.Evaluate3<ScalarOps, float, int>(Resolve(1f), x, y, z);
+        => StackFill.Evaluate3<ScalarOps, float, int>(_unitLayers, x, y, z);
 
     /// <summary>Fills <paramref name="destination"/> with the whole stack over <paramref name="region"/>.</summary>
     /// <param name="destination">Receives <c>region.SampleCount</c> values, X-fastest.</param>
@@ -232,6 +236,9 @@ public sealed class CompiledNoiseStack
     // original normalization, octave fade, blend order and layer-culling semantics.
     internal ResolvedLayer[] ResolveForProcedural(float step) => Resolve(step);
 
+    private ResolvedLayer[] Resolve(float step) =>
+        step == 1f || (!_lod.CullOctaves && !_lod.CullLayers) ? _unitLayers : ResolveStep(step);
+
     /// <summary>
     /// Applies the level-of-detail policy for a given sample spacing, and caches the result.
     /// </summary>
@@ -240,7 +247,7 @@ public sealed class CompiledNoiseStack
     /// stays tiny and hits almost always. It is locked rather than concurrent because it is touched
     /// once per fill, not once per sample.
     /// </remarks>
-    private ResolvedLayer[] Resolve(float step)
+    private ResolvedLayer[] ResolveStep(float step)
     {
         lock (_resolvedByStep)
         {
