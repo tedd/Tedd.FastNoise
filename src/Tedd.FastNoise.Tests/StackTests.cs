@@ -254,6 +254,28 @@ public class StackTests
     public void Add_RejectsNull()
         => Assert.Throws<ArgumentNullException>(() => new NoiseStack().Add((NoiseLayer)null!));
 
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(16f)]
+    [InlineData(4096f)]
+    public void SingleCellGridUsesItsOwnLodAndPreservesTheDestinationTail(float step)
+    {
+        var stack = new NoiseStack { Lod = LodPolicy.Automatic with { CullLayers = true } };
+        stack.Add(new NoiseLayer { Source = Source(29), FeatureSize = 32f });
+        var compiled = stack.Compile();
+        var expected2D = compiled.Create(new GridRegion2D(-0f, 13.25f, 9, 1, step))[0];
+        var expected3D = compiled.Create(new GridRegion3D(-0f, 13.25f, -7f, 9, 1, 1, step))[0];
+        foreach (var backend in Enum.GetValues<NoiseBackend>())
+        {
+            float[] result = [float.NaN, 23f];
+            compiled.Fill(result, new GridRegion2D(-0f, 13.25f, 1, 1, step), backend);
+            Assert.Equal(BitConverter.SingleToInt32Bits(expected2D), BitConverter.SingleToInt32Bits(result[0]));
+            compiled.Fill(result, new GridRegion3D(-0f, 13.25f, -7f, 1, 1, 1, step), backend);
+            Assert.Equal(BitConverter.SingleToInt32Bits(expected3D), BitConverter.SingleToInt32Bits(result[0]));
+            Assert.Equal(23f, result[1]);
+        }
+    }
+
     [Fact]
     public void SingleLayerStack_EqualsTheGeneratorItself()
     {

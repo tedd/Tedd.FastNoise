@@ -147,6 +147,11 @@ public sealed class CompiledNoiseStack
         region.Validate(destination.Length);
 
         ResolvedLayer[] layers = Resolve(region.Step);
+        if (region.Width == 1 && region.Height == 1)
+        {
+            destination[0] = StackFill.Evaluate2<ScalarOps, float, int>(layers, region.OriginX + 0f, region.OriginY + 0f);
+            return;
+        }
         if (layers.Length == 0)
         {
             destination[..region.SampleCount].Clear();
@@ -181,6 +186,13 @@ public sealed class CompiledNoiseStack
         region.Validate(destination.Length);
 
         ResolvedLayer[] layers = Resolve(region.Step);
+        // Why: a point-sized LOD query still needs its spacing-specific layers. With one
+        // sample the row kernel uses scalar evaluation and adds zero to each grid origin.
+        if (region.Width == 1 && region.Height == 1 && region.Depth == 1)
+        {
+            destination[0] = StackFill.Evaluate3<ScalarOps, float, int>(layers, region.OriginX + 0f, region.OriginY + 0f, region.OriginZ + 0f);
+            return;
+        }
         if (layers.Length == 0)
         {
             destination[..region.SampleCount].Clear();
