@@ -1,9 +1,14 @@
 name: Deploy
 
-# Dispatch after local validation to publish both packages and the designer.
+# Dispatch after local validation to publish both packages and optionally the designer.
 # Pages publishes independently when the deploy branch changes.
 on:
   workflow_dispatch:
+    inputs:
+      include_designer:
+        description: Also publish the Windows designer release
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -67,6 +72,7 @@ jobs:
       # Self-contained so the download runs on a machine with no .NET installed,
       # which is the whole point of shipping a designer to people evaluating the library.
       - name: Publish the designer
+        if: inputs.include_designer
         run: >
           dotnet publish src/Tedd.FastNoise.Designer -c Release -r win-x64
           --self-contained true
@@ -76,6 +82,7 @@ jobs:
           -o artifacts/designer
 
       - name: Zip the designer
+        if: inputs.include_designer
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts/release | Out-Null
@@ -87,6 +94,7 @@ jobs:
           path: artifacts/packages/*
 
       - uses: actions/upload-artifact@v7
+        if: inputs.include_designer
         with:
           name: designer
           path: artifacts/release/*
@@ -143,6 +151,7 @@ jobs:
 
   release:
     name: publish the app
+    if: inputs.include_designer
     needs: [package, nuget]
     runs-on: ubuntu-latest
     steps:
