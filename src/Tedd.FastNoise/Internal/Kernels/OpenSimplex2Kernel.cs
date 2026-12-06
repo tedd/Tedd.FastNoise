@@ -102,7 +102,9 @@ internal static class OpenSimplex2Kernel
     }
 
     /// <summary>Samples 3D OpenSimplex2 noise on pre-rotated coordinates. Output is approximately [-1, 1].</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    // Why: a first terrain fill executes this kernel repeatedly across octaves. Optimize the SIMD
+    // operations on first use so a large initial batch does not pay for calls through Tier 0 wrappers.
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     public static TF Sample3<TOps, TF, TI>(TI seed, TF x, TF y, TF z)
         where TOps : ISimdOps<TF, TI>
         where TF : struct

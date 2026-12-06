@@ -384,6 +384,11 @@ and equally sized 2D/3D fields. The [raw observations](Research/2026-09-29%20acc
 and [reproduction instructions](Research/2026-09-29%20access-matrix-1/README.md) accompany the
 published medians and dispersion. These are host-specific measurements, not latency guarantees.
 
+The 3D OpenSimplex2 kernel requests optimized JIT code on its first invocation. In eight fresh
+.NET 11 processes on a Ryzen 9 5950X, generating the first eight native 32³ Forcecraft underground
+chunks took a median of 548 ms, down from 716 ms. Both builds generated identical chunk bytes.
+After warmup the same batch took 89 ms and 97 ms respectively.
+
 What it measures, and against what:
 
 | Benchmark | Question |
