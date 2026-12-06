@@ -42,8 +42,14 @@ public sealed unsafe class VulkanGraphProducer : IDisposable
     /// <param name="maximumBindings">Maximum simultaneously allocated input/output bindings.</param>
     public VulkanGraphProducer(Vk vk, PhysicalDevice physicalDevice, Device device, CompiledProceduralGraph graph,
         bool shaderFloat64Enabled, uint maximumBindings = 1024)
+        : this(vk, physicalDevice, device, graph, shaderFloat64Enabled, maximumBindings, null) { }
+
+    /// <summary>Creates a pipeline, optionally reusing an optimized module across application launches.</summary>
+    public VulkanGraphProducer(Vk vk, PhysicalDevice physicalDevice, Device device, CompiledProceduralGraph graph,
+        bool shaderFloat64Enabled, uint maximumBindings, VulkanGraphShaderCache? shaderCache)
         : this(vk, physicalDevice, device, graph?.InputCount ?? throw new ArgumentNullException(nameof(graph)),
-            graph.Outputs.Count, () => VulkanGraphShaderCompiler.CompileCached(graph), shaderFloat64Enabled, maximumBindings) { }
+            graph.Outputs.Count, () => shaderCache?.CompileGraph(graph) ?? VulkanGraphShaderCompiler.CompileCached(graph),
+            shaderFloat64Enabled, maximumBindings) { }
 
     internal VulkanGraphProducer(Vk vk, PhysicalDevice physicalDevice, Device device, int inputCount, int outputCount,
         Func<byte[]> compile, bool shaderFloat64Enabled, uint maximumBindings)

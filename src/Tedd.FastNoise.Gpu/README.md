@@ -73,6 +73,12 @@ construction. `BindGridOutput` with `RecordGrid` generates interleaved double ou
 world coordinates; `Bind` with `Record` evaluates records already resident in GPU buffers.
 Reuse producers and bindings, and retain all resources until submitted work completes.
 
+To reuse compiled modules after restarting, create a `VulkanGraphShaderCache` with an
+application-owned cache directory and pass it as the `shaderCache` argument to either graph
+producer. Both terrain stages use it. The cache checks the generated source, compiler settings
+and module checksum. A changed graph, terrain palette or kernel compiles on first use.
+Each device still creates its own Vulkan pipelines. Existing constructors keep the in-process behavior.
+
 Build recipes with `Tedd.FastNoise.Procedural.ProceduralGraph` from the CPU package. The application
 supplies parameters, layers and material rules; FastNoise folds constants, shares expressions,
 removes unreachable branches and generates the kernels. Supported compiled noise stacks can be

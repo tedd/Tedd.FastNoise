@@ -28,6 +28,13 @@ public sealed unsafe class VulkanGraphTerrainProducer : IDisposable
     public VulkanGraphTerrainProducer(Vk vk, PhysicalDevice physicalDevice, Device device,
         CompiledProceduralGraph columnGraph, CompiledProceduralGraph voxelGraph, int verticalAxis, int upSign,
         double seaLevelRadius, uint[] paletteFaces, bool shaderFloat64Enabled, uint maximumBindings = 1024)
+        : this(vk, physicalDevice, device, columnGraph, voxelGraph, verticalAxis, upSign, seaLevelRadius,
+            paletteFaces, shaderFloat64Enabled, maximumBindings, null) { }
+
+    /// <summary>Creates the column and material pipelines, optionally reusing both optimized modules across launches.</summary>
+    public VulkanGraphTerrainProducer(Vk vk, PhysicalDevice physicalDevice, Device device,
+        CompiledProceduralGraph columnGraph, CompiledProceduralGraph voxelGraph, int verticalAxis, int upSign,
+        double seaLevelRadius, uint[] paletteFaces, bool shaderFloat64Enabled, uint maximumBindings, VulkanGraphShaderCache? shaderCache)
     {
         ArgumentNullException.ThrowIfNull(vk); ArgumentNullException.ThrowIfNull(columnGraph);
         ArgumentNullException.ThrowIfNull(voxelGraph); ArgumentNullException.ThrowIfNull(paletteFaces);
@@ -39,12 +46,13 @@ public sealed unsafe class VulkanGraphTerrainProducer : IDisposable
             throw new ArgumentException("Palette requires six four-word faces per material, including air.", nameof(paletteFaces));
         _vk = vk; _verticalAxis = verticalAxis; _upSign = upSign; _seaLevelRadius = seaLevelRadius;
         _columnOutputs = columnGraph.Outputs.Count; _paletteWords = paletteFaces.Length;
-        _columns = new VulkanGraphProducer(vk, physicalDevice, device, columnGraph, shaderFloat64Enabled, maximumBindings);
+        _columns = new VulkanGraphProducer(vk, physicalDevice, device, columnGraph, shaderFloat64Enabled, maximumBindings, shaderCache);
         try
         {
             string source = VulkanGraphShaderCompiler.GenerateTerrainSource(voxelGraph, _columnOutputs, verticalAxis, upSign, seaLevelRadius, paletteFaces);
             _voxels = new VulkanGraphProducer(vk, physicalDevice, device, voxelGraph.InputCount, 0,
-                () => VulkanNoiseProducer.CompileSource(source, optimize: true), shaderFloat64Enabled, maximumBindings);
+                () => shaderCache?.Compile(source) ?? VulkanNoiseProducer.CompileSource(source, optimize: true),
+                shaderFloat64Enabled, maximumBindings);
         }
         catch { _columns.Dispose(); throw; }
     }

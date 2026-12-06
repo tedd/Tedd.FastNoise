@@ -2,6 +2,7 @@
 // Tests cover mixed precision, exceptional conversions, all cube-face orientations and
 // independently decoded packed material/light cells rather than matching implementation text.
 using System;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Tedd.FastNoise.Procedural;
@@ -14,6 +15,45 @@ public sealed class GraphProducerTests(ITestOutputHelper log)
     private const ulong InputOffset = 2 * 1024 * 1024;
     private const ulong ScratchOffset = 1024 * 1024;
     private const ulong BufferRange = 512 * 1024;
+
+    [Fact]
+    public void DiskCacheReusesIndependentGraphsAndRepairsDamagedOrSwappedModules()
+    {
+        using var directory = new TemporaryCacheDirectory();
+        var cache = new VulkanGraphShaderCache(directory.Path);
+        var builder = new ProceduralGraph();
+        var graph = builder.Compile(builder.Input(0));
+        var other = builder.Compile(builder.Input(0) + builder.Constant(7d));
+        var module = cache.CompileGraph(graph);
+        var path = Directory.GetFiles(directory.Path, "*.bin", SearchOption.AllDirectories).Single();
+        var original = File.ReadAllBytes(path);
+        var time = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, time);
+        Assert.Equal(module, new VulkanGraphShaderCache(directory.Path).CompileGraph(graph));
+        Assert.Equal(time, File.GetLastWriteTimeUtc(path));
+        Assert.False(module.SequenceEqual(cache.CompileGraph(other)));
+        var otherPath = Directory.GetFiles(directory.Path, "*.bin", SearchOption.AllDirectories).Single(p => p != path);
+        File.Copy(otherPath, path, overwrite: true);
+        Repair();
+        var damaged = (byte[])original.Clone();
+        damaged[^1] ^= 1;
+        File.WriteAllBytes(path, damaged);
+        Repair();
+        File.WriteAllBytes(path, original[..12]);
+        Repair();
+
+        void Repair()
+        {
+            Assert.Equal(module, new VulkanGraphShaderCache(directory.Path).CompileGraph(graph));
+            Assert.Equal(original, File.ReadAllBytes(path));
+        }
+    }
+
+    private sealed class TemporaryCacheDirectory : IDisposable
+    {
+        public string Path { get; } = Directory.CreateTempSubdirectory("fastnoise-graph-").FullName;
+        public void Dispose() => Directory.Delete(Path, recursive: true);
+    }
 
     [Fact]
     public void SpecializedGraphCompilesAndUnsupportedDoublePowerFailsExplicitly()
