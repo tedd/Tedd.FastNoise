@@ -532,7 +532,7 @@ NuGet API key is stored. GitHub Pages must use **GitHub Actions** as its source.
 
 ## Licence
 
-LGPL 2.1 — see [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](LICENSE).
 
 Incorporates FastNoiseLite by Jordan Peck under the MIT licence; see
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for what is used and where.

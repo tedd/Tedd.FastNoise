@@ -18,7 +18,7 @@
     <Version>1.0.0</Version>
     <Description>High-performance, deterministic coherent-noise generation for voxel and terrain workloads. Perlin, OpenSimplex2, Value and Cellular noise in 2D and 3D, with fractal (fBm/ridged/ping-pong) layering, domain warping, and a composition graph for building complex overlapping noise. Single-point sampling plus bulk grid/volume fills that are bit-identical across scalar, SIMD and parallel backends.</Description>
     <PackageTags>noise;perlin;simplex;opensimplex;cellular;worley;voxel;terrain;procedural;generation;simd;vector;minecraft;heightmap;fbm;fractal;gamedev</PackageTags>
-    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageLicenseExpression>Apache-2.0 AND MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>
     <RepositoryUrl>https://github.com/tedd/Tedd.FastNoise.git</RepositoryUrl>

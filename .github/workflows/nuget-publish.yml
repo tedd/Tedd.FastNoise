@@ -1,8 +1,11 @@
 name: Deploy
 
-# Dispatch after local validation to publish both packages and optionally the designer.
+# A push to deploy publishes both NuGet packages after validation.
+# Manual runs can still build the optional designer, but cannot publish NuGet.
 # Pages publishes independently when the deploy branch changes.
 on:
+  push:
+    branches: [deploy]
   workflow_dispatch:
     inputs:
       include_designer:
@@ -100,6 +103,7 @@ jobs:
           path: artifacts/release/*
 
   nuget:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/deploy'
     name: publish CPU and GPU packages
     needs: package
     runs-on: windows-latest
@@ -152,7 +156,7 @@ jobs:
   release:
     name: publish the app
     if: inputs.include_designer
-    needs: [package, nuget]
+    needs: package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
