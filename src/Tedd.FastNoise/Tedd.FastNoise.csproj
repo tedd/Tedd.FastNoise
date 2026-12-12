@@ -23,7 +23,7 @@
     <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>
     <RepositoryUrl>https://github.com/tedd/Tedd.FastNoise.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageReleaseNotes>Compiled stacks share their immutable unit-step plan across workers. Scalar point sampling and fills with disabled LOD avoid a shared dictionary lock. SIMD point batches and enabled LOD policies retain their existing output.</PackageReleaseNotes>
+    <PackageReleaseNotes>Accelerates 3D OpenSimplex2 batches of one to seven points with masked AVX loads and stores on systems with eight float lanes. Results remain bit-identical to single-point sampling.</PackageReleaseNotes>
 
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>

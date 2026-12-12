@@ -212,7 +212,13 @@ densityNoise.Fill(density, region); <span class="comment">// Auto backend</span>
         </table>
       </div>
 
-      <p class="benchmark-method">Bars show median milliseconds per field; fine marks span the 10th–90th percentile across 13 timed calls. Each kernel card has its own scale, so use the numeric values to compare different kernels. OpenSimplex2S has no SIMD kernel and its SIMD request uses the scalar path. Parallel timing includes scheduling overhead and depends strongly on available cores. Measured at High process priority with background CPU activity. <span id="benchmark-machine"></span> <a href="benchmarks.json">Full data and machine details</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-01%20access-matrix-1">Raw observations and reproduction</a>.</p>
+      <p class="benchmark-method">Bars show median milliseconds per field. Fine marks span the 10th–90th percentiles across 13 timed calls. Each kernel has its own scale. Use the numbers to compare kernels. OpenSimplex2S uses scalar code even when SIMD is requested. Parallel timings include scheduling overhead. The benchmark ran at High priority. Other processes used an estimated 37% of CPU capacity on average. <span id="benchmark-machine"></span> <a href="benchmarks.json">Full data and machine details</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-12%20access-matrix-1">Raw observations and reproduction</a>.</p>
+
+      <article class="short-batch">
+        <h3>Short 3D point batches</h3>
+        <p>For one to seven OpenSimplex2 points, pass coordinate spans to <code>GetNoise</code>. On x64 with eight float lanes, masked AVX instructions load only the requested coordinates and store only their results.</p>
+        <p>A separate .NET 11 benchmark of four underground noise fields took <strong>45.5% less time</strong> than the previous scalar loop for these short batches. Each run checked all 112 results against single-point samples. <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-12%20access-matrix-1#short-3d-point-batches">Workload and confidence interval</a></p>
+      </article>
     </section>
 
     <section class="execution section-shell" id="execution">

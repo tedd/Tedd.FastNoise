@@ -146,6 +146,11 @@ td:first-child code { color: #15343a; font-weight: 600; white-space: nowrap; }
 .benchmark-value { color: var(--ink); font: 600 .72rem var(--mono); text-align: right; white-space: nowrap; }
 .benchmark-table-wrap { margin-bottom: 1rem; background: #fff; }
 .benchmark-table-wrap td:not(:first-child) { font-family: var(--mono); font-size: .78rem; white-space: nowrap; }
+.short-batch { max-width: 1500px; margin: 2rem auto 0; padding: 1.25rem 1.5rem; background: #fff; border-left: 3px solid var(--aqua-dark); }
+.short-batch h3 { margin: 0; font: 600 1.1rem var(--display); }
+.short-batch p { max-width: 95ch; margin: .5rem 0 0; color: var(--muted); font-size: .9rem; }
+.short-batch strong, .short-batch a { color: var(--aqua-dark); }
+.short-batch a { text-decoration: underline; text-underline-offset: 3px; }
 .benchmark-method { max-width: 1500px; margin: 0 auto; color: var(--muted); font-size: .8rem; }
 .benchmark-method a { color: var(--aqua-dark); text-decoration: underline; text-underline-offset: 3px; }
 
