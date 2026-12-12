@@ -8,7 +8,7 @@ namespace Tedd.FastNoise.Tests;
 /// <remarks>
 /// The batch exists so that callers with irregular coordinates can leave the scalar path without
 /// changing a single terrain decision. That only holds if the wide kernels, the overlapping tail
-/// vector and the short-batch scalar loop all agree with <c>GetNoise</c> exactly, for every noise
+/// vector and the short batches all agree with <c>GetNoise</c> exactly, for every noise
 /// and fractal type, at every batch length around the vector width.
 /// </remarks>
 public class PointBatchTests
@@ -23,6 +23,68 @@ public class PointBatchTests
 
     /// <summary>Lengths below, at and around one and two vectors of every supported width.</summary>
     private static readonly int[] Lengths = [0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 67];
+
+    [Fact]
+    public void ShortOpenSimplexRun_CanReplaceInputInPlace()
+    {
+        NoiseGenerator noise = new(int.MaxValue) { NoiseType = NoiseType.OpenSimplex2, FractalType = FractalType.FBm, Octaves = 2 };
+        float[] x = [-0f, float.NaN, float.PositiveInfinity, float.MinValue, 0f, -19.25f, 123.75f];
+        float[] y = [0f, -2f, 3f, 4f, -0f, 6f, 7f];
+        float[] z = [1f, 2f, 3f, 4f, 5f, 6f, 7f];
+
+        for (int count = 1; count <= x.Length && count < System.Numerics.Vector<float>.Count; count++)
+        {
+            float[] actual = x[..count];
+            float[] expected = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                expected[i] = noise.GetNoise(x[i], y[i], z[i]);
+            }
+
+            noise.GetNoise(actual, y.AsSpan(0, count), z.AsSpan(0, count), actual);
+            AssertIdentical(expected, actual, $"In-place length {count}");
+        }
+    }
+
+    // Forcecraft's UndergroundNoiseRun samples a field lazily from its first use to the
+    // end of a 32-voxel column. The cheese field stretches world Y before sampling.
+    [Theory]
+    [InlineData(80000, 0.028f, 2, 1f)]
+    [InlineData(80101, 0.031f, 2, 1f)]
+    [InlineData(80202, 0.012f, 2, 1.6f)]
+    [InlineData(80303, 0.020f, 1, 1f)]
+    public void UndergroundRun_EverySuffixMatchesScalar(int seedOffset, float frequency, int octaves, float scaleY)
+    {
+        const int side = 32;
+        NoiseGenerator noise = new(1337 + seedOffset)
+        {
+            NoiseType = NoiseType.OpenSimplex2,
+            Frequency = frequency,
+            FractalType = octaves == 1 ? FractalType.None : FractalType.FBm,
+            Octaves = octaves,
+            Gain = 0.5f,
+            Lacunarity = 2f,
+        };
+
+        float[] x = new float[side], y = new float[side], z = new float[side];
+        float[] expected = new float[side], actual = new float[side + 2];
+        for (int i = 0; i < side; i++)
+        {
+            x[i] = -1731;
+            y[i] = (i - 937) * scaleY;
+            z[i] = 418;
+            expected[i] = noise.GetNoise(x[i], y[i], z[i]);
+        }
+
+        for (int start = 0; start <= side; start++)
+        {
+            Array.Fill(actual, float.NaN);
+            noise.GetNoise(x.AsSpan(start), y.AsSpan(start), z.AsSpan(start), actual.AsSpan(start + 1));
+
+            Assert.True(actual.AsSpan(0, start + 1).IndexOfAnyExcept(float.NaN) < 0);
+            AssertIdentical(expected[start..], actual[(start + 1)..], $"First voxel {start}");
+        }
+    }
 
     [Theory]
     [MemberData(nameof(NoiseCases.NoiseAndFractalTypes), MemberType = typeof(NoiseCases))]

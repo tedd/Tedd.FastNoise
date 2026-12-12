@@ -1,5 +1,8 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using Tedd.FastNoise.Internal;
 using Tedd.FastNoise.Internal.Kernels;
 
@@ -103,6 +106,13 @@ public sealed partial class NoiseGenerator
         {
             if (_noiseType == NoiseType.OpenSimplex2)
             {
+                if (Avx.IsSupported && Vector<float>.Count == Vector256<float>.Count &&
+                    x.Length > 0 && x.Length < Vector256<float>.Count)
+                {
+                    ShortOpenSimplex3(kernel, fractal, _seed, _frequency, _octaves, x, y, z, output);
+                    return;
+                }
+
                 PointFill.OpenSimplexPoints3(kernel, fractal, _seed, _frequency, _octaves, x, y, z, output);
             }
             else
@@ -130,6 +140,32 @@ public sealed partial class NoiseGenerator
         if (destination < x)
         {
             throw new ArgumentException("The destination is too small for the supplied points.", nameof(destination));
+        }
+    }
+
+    // The caller guarantees 1..7 points. Masked lanes neither read past a coordinate
+    // slice nor overwrite the next field in a shared output buffer.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static unsafe void ShortOpenSimplex3(
+        in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency, int octaves,
+        ReadOnlySpan<float> x, ReadOnlySpan<float> y, ReadOnlySpan<float> z, Span<float> destination)
+    {
+        Vector256<float> mask = Vector256.LessThan(Vector256<int>.Indices, Vector256.Create(x.Length)).AsSingle();
+        Vector<float> vx, vy, vz;
+        fixed (float* px = x, py = y, pz = z)
+        {
+            vx = Avx.MaskLoad(px, mask).AsVector();
+            vy = Avx.MaskLoad(py, mask).AsVector();
+            vz = Avx.MaskLoad(pz, mask).AsVector();
+        }
+
+        NoisePipeline.Transform3<VectorOps, Vector<float>, Vector<int>>(kernel.Transform3D, frequency, ref vx, ref vy, ref vz);
+        Vector<float> value = FractalKernel.OpenSimplex3<ProceduralVectorOps, Vector<float>, Vector<int>>(
+            kernel, fractal, seed, vx, vy, vz, octaves, 1f);
+
+        fixed (float* output = destination)
+        {
+            Avx.MaskStore(output, mask, value.AsVector256());
         }
     }
 }
