@@ -6,7 +6,7 @@
     <PackageId>Tedd.FastNoise.Gpu</PackageId>
     <Version>1.0.0</Version>
     <Description>Vulkan compute noise and GPU-resident brick voxel terrain generation.</Description>
-    <PackageReleaseNotes>Updates the Tedd.FastNoise dependency for short 3D OpenSimplex2 CPU point batches. Vulkan kernels are unchanged.</PackageReleaseNotes>
+    <PackageReleaseNotes>Updates the Tedd.FastNoise dependency with the L3-cache-aware dynamic work pool, gather-free AVX2 kernels, L1-tiled row/cell caches, AVX2 OpenSimplex2S bulk fills, L1-slab StackFill, and batched wide procedural graphs. Vulkan kernels are unchanged.</PackageReleaseNotes>
     <PackageLicenseExpression>Apache-2.0 AND MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>

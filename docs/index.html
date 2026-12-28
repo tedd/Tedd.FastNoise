@@ -159,7 +159,7 @@ densityNoise.Fill(density, region); <span class="comment">// Auto backend</span>
           <thead><tr><th>Kernel</th><th>Construction</th><th>Bulk path</th><th>Operational characteristics</th></tr></thead>
           <tbody>
             <tr><td><code>OpenSimplex2</code></td><td>Simplex-lattice gradients</td><td><span class="status yes">Wide</span></td><td>No preferred Cartesian direction; default for 3D density fields.</td></tr>
-            <tr><td><code>OpenSimplex2S</code></td><td>Expanded simplex kernel</td><td><span class="status no">Scalar</span></td><td>Smoother response and more corners. Parallel rows remain available; SIMD is disabled because lanes select different branch chains.</td></tr>
+            <tr><td><code>OpenSimplex2S</code></td><td>Expanded simplex kernel</td><td><span class="status yes">AVX2 bulk</span></td><td>Smoother response and more corners. Bulk fills and point batches accelerate on AVX2 (with <code>VPTEST</code> corner skipping in 3D); compiled layer stacks remain scalar.</td></tr>
             <tr><td><code>Perlin</code></td><td>Cubic-lattice gradients</td><td><span class="status yes">Wide</span></td><td>Lower cost than simplex noise. Axis alignment can appear in 3D fields.</td></tr>
             <tr><td><code>Value</code></td><td>Cubic-Hermite interpolation</td><td><span class="status yes">Wide</span></td><td>Lowest-cost kernel. No gradient table; lattice structure is more visible.</td></tr>
             <tr><td><code>ValueCubic</code></td><td>Cubic interpolation over lattice values</td><td><span class="status yes">Wide</span></td><td>Smooth low-frequency output. Reads 16 lattice values in 2D and 64 in 3D.</td></tr>
@@ -212,7 +212,7 @@ densityNoise.Fill(density, region); <span class="comment">// Auto backend</span>
         </table>
       </div>
 
-      <p class="benchmark-method">Bars show median milliseconds per field. Fine marks span the 10th–90th percentiles across 13 timed calls. Each kernel has its own scale. Use the numbers to compare kernels. OpenSimplex2S uses scalar code even when SIMD is requested. Parallel timings include scheduling overhead. The benchmark ran at High priority. Other processes used an estimated 37% of CPU capacity on average. <span id="benchmark-machine"></span> <a href="benchmarks.json">Full data and machine details</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-12%20access-matrix-1">Raw observations and reproduction</a>.</p>
+      <p class="benchmark-method">Bars show median milliseconds per field. Fine marks span the 10th–90th percentiles across 13 timed calls. Each kernel has its own scale. Use the numbers to compare kernels. Parallel timings include scheduling overhead. The benchmark ran at High priority. Other processes used an estimated 38% of CPU capacity on average. <span id="benchmark-machine"></span> <a href="benchmarks.json">Full data and machine details</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-28%20access-matrix-1">Raw observations and reproduction</a>.</p>
 
       <article class="short-batch">
         <h3>Short 3D point batches</h3>
@@ -237,9 +237,9 @@ densityNoise.Fill(density, region); <span class="comment">// Auto backend</span>
       </ol>
 
       <div class="backend-grid">
-        <article class="backend-card reveal"><h3><code>Scalar</code></h3><p>Portable lane width of one. Used explicitly, on non-vector hardware, and for OpenSimplex2S.</p></article>
-        <article class="backend-card reveal"><h3><code>Simd</code></h3><p>Single-threaded <code>Vector&lt;float&gt;</code>. Suitable when the buffer is large enough to amortize setup but caller-level scheduling already owns parallelism.</p></article>
-        <article class="backend-card reveal"><h3><code>Parallel</code></h3><p>Row ranges execute through <code>Parallel.For</code>. Default threshold is 16,384 samples to avoid thread-pool overhead on small fills.</p></article>
+        <article class="backend-card reveal"><h3><code>Scalar</code></h3><p>Portable lane width of one. Used explicitly, on non-vector hardware, and for compiled layer stacks containing OpenSimplex2S.</p></article>
+        <article class="backend-card reveal"><h3><code>Simd</code></h3><p>Single-threaded SIMD with gather-free AVX2 gradients, L1-tiled row/cell caches for lattice and cellular kernels, inlined OpenSimplex2 octave loops, and AVX2 OpenSimplex2S bulk fills.</p></article>
+        <article class="backend-card reveal"><h3><code>Parallel</code></h3><p>Zero-allocation L3-aware work pool. Discovers L3 cache domains via <code>GetLogicalProcessorInformationEx</code>, confines shards to the last L3 domain when it fits to avoid Core 0 DPCs and cross-CCD coherence bouncing, and adapts dynamically to workload cost and host load.</p></article>
         <article class="backend-card reveal"><h3><code>Gpu</code></h3><p>The host-buffer enum routes through a registered <code>INoiseAccelerator</code>, falling back to CPU when unavailable. GPU-resident generation uses the separate <code>VulkanNoiseProducer</code> command-buffer API below.</p></article>
       </div>
 

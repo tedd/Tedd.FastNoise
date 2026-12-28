@@ -362,17 +362,19 @@ Same names and defaults as FastNoiseLite: `Seed`, `Frequency`, `NoiseType`, `Rot
 | Type | Cost | Use it for |
 | --- | --- | --- |
 | `OpenSimplex2` | moderate | The default. No axis alignment, so it holds up in 3D density fields. |
-| `OpenSimplex2S` | high | Smoother variant. Scalar only — no wide kernel (see below). |
+| `OpenSimplex2S` | high | Smoother variant. Bulk fills and point batches accelerate on AVX2; layer stacks remain scalar (see below). |
 | `Perlin` | low | Heightmaps, where mild axis alignment does not show. |
 | `Value` | lowest | Anything that gets thresholded or quantised: ore scatter, per-block variation. |
 | `ValueCubic` | highest | Smooth low-frequency fields. Reads 64 lattice points per 3D sample. |
 | `Cellular` | high | Caves, ore pockets, biome regions, cracks. |
 
 `OpenSimplex2S` selects its corners with a rank comparison chain, and lanes in a vector disagree
-about which branch to take. Rather than evaluate every arm speculatively, bulk fills run the
-reference scalar implementation per sample for that type — still parallelised, just not vectorised.
-A layer stack fuses as a unit, so one `OpenSimplex2S` layer holds the whole stack to the scalar
-path; `CompiledNoiseStack.IsVectorised` tells you when that has happened.
+about which branch to take. Bulk `Fill` and span `GetNoise` batches accelerate `OpenSimplex2S` on
+AVX2 using a branchless 2D kernel and `VPTEST` all-zero corner-skipping in 3D, producing output
+bit-identical to the scalar reference (falling back to the scalar reference on non-AVX2 CPUs).
+`CompiledNoiseStack` still fuses layers as a lane-width-agnostic unit, so a stack containing an
+`OpenSimplex2S` layer executes on the scalar path; `CompiledNoiseStack.IsVectorised` reports when
+that happens.
 
 ---
 
@@ -380,9 +382,51 @@ path; `CompiledNoiseStack.IsVectorised` tells you when that has happened.
 
 The [CPU benchmark graphs](https://tedd.no/Tedd.FastNoise/#benchmarks) compare point loops and
 scalar, SIMD, and parallel fills across six kernels, single-octave and four-octave fBm signals,
-and equally sized 2D/3D fields. The [raw observations](Research/2026-09-29%20access-matrix-1/raw.csv)
-and [reproduction instructions](Research/2026-09-29%20access-matrix-1/README.md) accompany the
-published medians and dispersion. These are host-specific measurements, not latency guarantees.
+and equally sized 2D/3D fields (65,536 samples each). The
+[raw observations](Research/2026-12-28%20access-matrix-1/raw.csv) and
+[reproduction notes](Research/2026-12-28%20access-matrix-1/README.md) accompany the published
+medians and dispersion. These are host-specific measurements (AMD Ryzen 9 5950X, 32 logical
+processors across two L3 domains, .NET 10.0.16, High priority with ~38% background CPU activity),
+not latency guarantees.
+
+### 3D · 16 × 256 × 16 (65,536 samples) — fBm ×4
+
+| Kernel | Point loop | Scalar fill | SIMD fill | Parallel fill | Parallel vs Point |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `OpenSimplex2` | 23.156 ms | 20.616 ms | 1.640 ms | **0.141 ms** | **163.6×** |
+| `OpenSimplex2S` | 16.469 ms | 16.051 ms | 5.267 ms | **0.395 ms** | **41.7×** |
+| `Perlin` | 13.753 ms | 12.606 ms | 0.810 ms | **0.064 ms** | **215.6×** |
+| `Value` | 8.717 ms | 7.154 ms | 0.347 ms | **0.038 ms** | **226.4×** |
+| `ValueCubic` | 40.656 ms | 43.904 ms | 3.598 ms | **0.140 ms** | **291.0×** |
+| `Cellular` | 62.772 ms | 61.820 ms | 1.752 ms | **0.145 ms** | **434.1×** |
+
+### 2D · 256 × 256 (65,536 samples) — fBm ×4
+
+| Kernel | Point loop | Scalar fill | SIMD fill | Parallel fill | Parallel vs Point |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `OpenSimplex2` | 7.359 ms | 6.608 ms | 1.234 ms | **0.092 ms** | **79.6×** |
+| `OpenSimplex2S` | 8.779 ms | 8.310 ms | 3.060 ms | **0.238 ms** | **36.9×** |
+| `Perlin` | 6.641 ms | 5.240 ms | 0.356 ms | **0.059 ms** | **113.1×** |
+| `Value` | 5.190 ms | 3.889 ms | 0.197 ms | **0.027 ms** | **194.4×** |
+| `ValueCubic` | 12.257 ms | 9.870 ms | 0.309 ms | **0.049 ms** | **251.7×** |
+| `Cellular` | 24.677 ms | 20.514 ms | 0.900 ms | **0.115 ms** | **214.2×** |
+
+All 1,248 timed observations match the single-point reference bit for bit with zero managed
+allocations per fill.
+
+### Execution architecture
+
+- **L3-cache-aware dynamic work pool (`HardwareTopology`, `NoiseWorkPool`):** Discovers L3 cache
+  domains via `GetLogicalProcessorInformationEx(RelationCache)` on Windows (and adapts cleanly on
+  Linux/macOS), confines shard threads to the last L3 domain when it has enough logical threads
+  (`BitOperations.PopCount(mask) >= shardCount`) to avoid Core 0 DPCs and cross-CCD Infinity Fabric
+  coherence bouncing, and dynamically scales active shards and work-stealing across domains based on
+  workload cost and real-time host contention — with zero managed allocations per dispatch.
+- **Specialized AVX2 kernels & L1 cache tiling:** Unswitched generic grid/fractal policies,
+  gather-free AVX2 gradient evaluation, L1-tiled row-invariant and sliding cell caches for lattice
+  and cellular kernels, zero-call inlined AVX2 `OpenSimplex2` octave loops, AVX2 `OpenSimplex2S`
+  bulk fills, 16 KiB L1-slab `StackFill` blending, and batched wide `CompiledProceduralGraph`
+  execution.
 
 The 3D OpenSimplex2 kernel requests optimized JIT code on its first invocation. In eight fresh
 .NET 11 processes on a Ryzen 9 5950X, generating the first eight native 32³ Forcecraft underground

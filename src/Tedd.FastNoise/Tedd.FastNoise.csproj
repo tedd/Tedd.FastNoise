@@ -23,7 +23,7 @@
     <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>
     <RepositoryUrl>https://github.com/tedd/Tedd.FastNoise.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageReleaseNotes>Accelerates 3D OpenSimplex2 batches of one to seven points with masked AVX loads and stores on systems with eight float lanes. Results remain bit-identical to single-point sampling.</PackageReleaseNotes>
+    <PackageReleaseNotes>Major CPU throughput release (bit-identical IEEE-754 output, zero managed allocations per fill): adds an L3-cache-aware dynamic work pool (HardwareTopology/NoiseWorkPool) that discovers L3 domains via GetLogicalProcessorInformationEx(RelationCache) and confines shard threads to the last L3 domain when it fits to avoid Core 0 DPCs and cross-CCD coherence bouncing while dynamically adapting to workload cost and host contention; adds unswitched generic grid/fractal policies, gather-free AVX2 gradients, L1-tiled row-invariant and sliding cell caches for Value/ValueCubic/Perlin/Cellular, AVX2 OpenSimplex2S bulk fills, zero-call inlined AVX2 OpenSimplex2 octave loops, 16 KiB L1-slab StackFill blending, batched wide CompiledProceduralGraph execution, and a direct single-octave GetNoise fast path.</PackageReleaseNotes>
 
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>

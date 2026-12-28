@@ -1,0 +1,1249 @@
+shape,fractal,algorithm,access,observation,milliseconds,checksum
+"2D 256×256","Single",OpenSimplex2,"Point loop",0,2.097300,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",1,2.098600,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",2,2.144800,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",3,1.867100,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",4,1.511700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",5,2.090700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",6,2.157300,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",7,2.056900,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",8,2.024600,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",9,1.359200,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",10,1.390400,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",11,1.345000,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Point loop",12,1.331800,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",0,1.681400,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",1,1.657100,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",2,1.633200,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",3,1.619000,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",4,1.638000,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",5,1.630000,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",6,1.658900,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",7,1.634700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",8,1.674400,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",9,1.640600,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",10,1.635500,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",11,1.611400,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Scalar fill",12,1.635900,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",0,0.290600,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",1,0.287700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",2,0.291100,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",3,0.290700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",4,0.290900,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",5,0.300100,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",6,0.291400,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",7,0.292700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",8,0.290500,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",9,0.291700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",10,0.296700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",11,0.296700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"SIMD fill",12,0.293300,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",0,0.038500,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",1,0.050200,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",2,0.047300,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",3,0.051300,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",4,0.047700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",5,0.049700,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",6,0.048900,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",7,0.052000,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",8,0.052800,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",9,0.056300,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",10,0.057200,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",11,0.049500,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2,"Parallel fill",12,0.331600,7F92078F391E1A65
+"2D 256×256","Single",OpenSimplex2S,"Point loop",0,1.448600,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",1,1.849700,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",2,1.602800,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",3,1.457600,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",4,1.457700,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",5,1.475600,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",6,1.525800,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",7,1.458200,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",8,1.506800,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",9,1.454400,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",10,1.442900,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",11,1.820600,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Point loop",12,1.897700,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",0,1.445500,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",1,1.603300,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",2,1.446900,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",3,1.739700,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",4,1.861900,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",5,1.644400,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",6,1.478300,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",7,1.526300,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",8,1.937000,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",9,1.934700,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",10,1.931200,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",11,1.942800,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Scalar fill",12,1.953300,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",0,0.667700,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",1,0.674000,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",2,0.680900,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",3,0.693000,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",4,0.675300,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",5,0.691500,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",6,0.669300,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",7,0.677400,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",8,0.681400,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",9,0.675400,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",10,0.674500,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",11,0.686200,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"SIMD fill",12,0.679300,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",0,0.087700,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",1,0.085000,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",2,0.080100,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",3,0.075900,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",4,0.075300,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",5,0.085700,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",6,0.091700,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",7,0.090200,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",8,0.085300,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",9,0.078900,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",10,0.071600,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",11,0.066600,0A595F618F08E795
+"2D 256×256","Single",OpenSimplex2S,"Parallel fill",12,0.065900,0A595F618F08E795
+"2D 256×256","Single",Perlin,"Point loop",0,1.019600,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",1,1.159500,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",2,1.112500,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",3,1.040400,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",4,1.114700,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",5,1.099200,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",6,1.087400,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",7,1.062800,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",8,1.138400,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",9,1.022600,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",10,1.115200,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",11,1.008500,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Point loop",12,1.192800,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",0,0.773600,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",1,0.801700,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",2,0.785200,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",3,0.920900,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",4,0.955300,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",5,1.294600,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",6,1.196900,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",7,1.189800,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",8,1.170200,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",9,1.185100,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",10,1.077200,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",11,1.189800,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Scalar fill",12,1.187400,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",0,0.072400,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",1,0.072700,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",2,0.059500,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",3,0.072500,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",4,0.073700,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",5,0.073600,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",6,0.072400,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",7,0.073800,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",8,0.073400,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",9,0.072900,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",10,0.073900,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",11,0.073900,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"SIMD fill",12,0.073500,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",0,0.013900,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",1,0.023800,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",2,0.022000,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",3,0.021500,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",4,0.021900,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",5,0.021500,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",6,0.022800,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",7,0.022400,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",8,0.022600,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",9,0.023600,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",10,0.021500,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",11,0.022000,EC2D114FA71FC1F8
+"2D 256×256","Single",Perlin,"Parallel fill",12,0.022500,EC2D114FA71FC1F8
+"2D 256×256","Single",Value,"Point loop",0,1.175100,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",1,1.146200,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",2,1.214000,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",3,1.261900,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",4,1.225300,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",5,1.110400,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",6,1.231300,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",7,1.208600,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",8,1.259100,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",9,1.258200,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",10,1.263000,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",11,1.105400,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Point loop",12,1.062200,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",0,0.911200,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",1,0.872300,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",2,0.933500,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",3,0.927000,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",4,0.940500,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",5,0.792300,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",6,0.701000,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",7,0.932700,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",8,0.921900,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",9,0.932800,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",10,0.921900,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",11,0.962600,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Scalar fill",12,0.920100,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",0,0.043100,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",1,0.043200,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",2,0.042200,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",3,0.043900,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",4,0.042500,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",5,0.044000,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",6,0.044500,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",7,0.041500,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",8,0.042000,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",9,0.039300,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",10,0.042800,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",11,0.041900,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"SIMD fill",12,0.054200,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",0,0.012200,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",1,0.022700,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",2,0.018800,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",3,0.019700,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",4,0.016300,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",5,0.017000,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",6,0.016400,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",7,0.018400,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",8,0.019600,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",9,0.020300,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",10,0.019400,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",11,0.019100,CCCEB21B42E51A12
+"2D 256×256","Single",Value,"Parallel fill",12,0.019400,CCCEB21B42E51A12
+"2D 256×256","Single",ValueCubic,"Point loop",0,3.042700,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",1,3.162600,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",2,3.200400,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",3,3.222500,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",4,3.206200,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",5,3.183100,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",6,3.069400,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",7,3.040300,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",8,2.962800,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",9,3.108700,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",10,3.055400,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",11,3.179500,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Point loop",12,3.180000,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",0,2.552900,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",1,2.503900,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",2,2.538400,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",3,2.536600,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",4,2.544300,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",5,2.033600,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",6,1.759500,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",7,2.140900,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",8,2.422200,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",9,2.463000,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",10,2.473500,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",11,2.474200,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Scalar fill",12,2.514500,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",0,0.054000,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",1,0.058500,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",2,0.069300,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",3,0.068400,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",4,0.068200,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",5,0.068000,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",6,0.067800,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",7,0.068100,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",8,0.068000,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",9,0.067900,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",10,0.063500,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",11,0.070200,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"SIMD fill",12,0.070100,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",0,0.015600,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",1,0.018000,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",2,0.019100,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",3,0.020200,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",4,0.017900,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",5,0.017200,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",6,0.017200,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",7,0.016700,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",8,0.017000,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",9,0.016700,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",10,0.017500,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",11,0.016400,D96471A0F3834C85
+"2D 256×256","Single",ValueCubic,"Parallel fill",12,0.017100,D96471A0F3834C85
+"2D 256×256","Single",Cellular,"Point loop",0,4.777300,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",1,4.686500,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",2,4.796300,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",3,4.746900,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",4,4.739300,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",5,4.841100,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",6,4.760900,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",7,4.822700,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",8,4.887200,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",9,4.805400,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",10,4.823500,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",11,4.944200,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Point loop",12,4.677000,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",0,4.858300,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",1,3.342600,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",2,4.632200,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",3,5.173100,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",4,5.294200,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",5,5.267800,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",6,5.175500,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",7,5.284200,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",8,5.004500,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",9,5.328300,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",10,4.143800,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",11,4.596400,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Scalar fill",12,5.001200,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",0,0.192100,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",1,0.199400,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",2,0.194900,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",3,0.190600,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",4,0.198200,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",5,0.190000,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",6,0.191600,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",7,0.192000,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",8,0.190200,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",9,0.193500,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",10,0.194800,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",11,0.200300,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"SIMD fill",12,0.192300,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",0,0.032000,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",1,0.034000,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",2,0.032900,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",3,0.035600,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",4,0.036300,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",5,0.034500,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",6,0.034000,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",7,0.036000,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",8,0.034500,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",9,0.037700,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",10,0.034600,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",11,0.036000,5833EA50DAD13079
+"2D 256×256","Single",Cellular,"Parallel fill",12,0.049100,5833EA50DAD13079
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",0,8.294300,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",1,7.088600,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",2,6.794200,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",3,6.891200,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",4,6.042600,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",5,7.372800,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",6,7.392300,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",7,8.211900,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",8,8.115500,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",9,7.542400,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",10,5.577600,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",11,7.213200,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Point loop",12,7.358900,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",0,6.517400,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",1,6.573500,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",2,5.963300,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",3,6.607800,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",4,6.598200,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",5,6.618000,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",6,6.641000,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",7,6.823800,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",8,6.658500,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",9,6.569700,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",10,6.344400,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",11,8.114900,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Scalar fill",12,7.875900,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",0,1.274000,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",1,1.315500,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",2,1.233600,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",3,1.383700,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",4,1.264800,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",5,1.235200,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",6,1.200700,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",7,1.231700,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",8,1.226700,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",9,1.205400,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",10,1.619100,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",11,1.212100,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"SIMD fill",12,1.206200,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",0,0.095200,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",1,0.092500,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",2,0.093400,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",3,0.093400,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",4,0.093000,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",5,0.107600,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",6,0.094100,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",7,0.090800,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",8,0.090900,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",9,0.090400,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",10,0.090900,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",11,0.090800,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2,"Parallel fill",12,0.090600,64E84BE51E5134AE
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",0,8.139600,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",1,7.127400,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",2,7.239600,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",3,7.535200,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",4,7.310100,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",5,8.255500,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",6,10.012600,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",7,9.923500,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",8,10.137200,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",9,10.354000,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",10,8.779200,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",11,8.966200,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Point loop",12,9.380500,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",0,7.062100,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",1,8.941500,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",2,7.988400,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",3,8.947900,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",4,8.859500,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",5,8.969000,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",6,8.127800,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",7,8.030200,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",8,9.157700,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",9,8.042300,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",10,8.310000,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",11,7.878300,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Scalar fill",12,9.227500,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",0,2.400700,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",1,2.595800,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",2,2.337700,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",3,2.353300,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",4,2.364800,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",5,2.761500,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",6,4.517000,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",7,3.787600,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",8,3.332200,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",9,3.457800,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",10,3.133200,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",11,3.060000,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"SIMD fill",12,3.135900,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",0,0.306000,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",1,0.258400,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",2,0.235200,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",3,0.237400,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",4,0.237600,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",5,0.281700,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",6,0.257800,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",7,0.227800,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",8,0.220100,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",9,0.248700,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",10,0.250800,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",11,0.223100,10433742B011B00C
+"2D 256×256","fBm ×4",OpenSimplex2S,"Parallel fill",12,0.233200,10433742B011B00C
+"2D 256×256","fBm ×4",Perlin,"Point loop",0,6.728600,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",1,6.327000,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",2,6.504800,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",3,6.591600,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",4,6.831100,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",5,6.627600,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",6,6.421300,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",7,7.002900,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",8,6.641300,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",9,6.768900,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",10,6.799200,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",11,6.910300,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Point loop",12,6.444600,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",0,5.243100,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",1,5.251700,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",2,5.240400,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",3,5.131000,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",4,4.119400,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",5,3.753800,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",6,5.275100,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",7,4.862700,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",8,5.180600,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",9,5.146100,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",10,5.274800,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",11,5.262900,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Scalar fill",12,5.244000,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",0,0.354600,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",1,0.363200,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",2,0.356000,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",3,0.368200,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",4,0.362000,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",5,0.353700,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",6,0.356800,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",7,0.347700,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",8,0.364300,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",9,0.352600,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",10,0.356600,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",11,0.352200,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"SIMD fill",12,0.353500,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",0,0.062000,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",1,0.073800,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",2,0.063700,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",3,0.065300,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",4,0.059100,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",5,0.058700,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",6,0.057900,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",7,0.058100,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",8,0.073000,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",9,0.053600,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",10,0.058600,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",11,0.051400,69F904846409D386
+"2D 256×256","fBm ×4",Perlin,"Parallel fill",12,0.053100,69F904846409D386
+"2D 256×256","fBm ×4",Value,"Point loop",0,5.287600,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",1,5.367100,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",2,5.431300,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",3,5.367800,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",4,5.366700,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",5,5.073700,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",6,5.208600,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",7,3.558000,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",8,4.188900,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",9,4.903300,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",10,4.864300,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",11,4.343800,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Point loop",12,5.190400,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",0,3.845900,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",1,3.906900,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",2,3.812000,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",3,3.889000,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",4,3.102300,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",5,3.059400,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",6,3.328400,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",7,3.829900,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",8,3.914000,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",9,3.905900,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",10,4.145300,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",11,3.987400,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Scalar fill",12,3.995400,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",0,0.195100,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",1,0.196700,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",2,0.195900,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",3,0.196800,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",4,0.196300,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",5,0.196500,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",6,0.200900,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",7,0.196900,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",8,0.194500,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",9,0.202200,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",10,0.196300,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",11,0.196700,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"SIMD fill",12,0.189800,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",0,0.022100,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",1,0.026700,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",2,0.026900,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",3,0.029500,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",4,0.025500,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",5,0.025400,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",6,0.027900,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",7,0.026700,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",8,0.026200,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",9,0.027100,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",10,0.026100,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",11,0.036100,C542D0D87588817D
+"2D 256×256","fBm ×4",Value,"Parallel fill",12,0.034200,C542D0D87588817D
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",0,9.940400,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",1,12.478000,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",2,12.197600,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",3,12.644500,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",4,12.549600,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",5,12.554300,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",6,12.183200,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",7,11.795300,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",8,11.122200,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",9,12.102400,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",10,12.458500,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",11,12.442600,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Point loop",12,12.256600,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",0,9.166000,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",1,10.610600,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",2,9.869700,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",3,7.700300,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",4,7.820800,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",5,10.616200,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",6,10.720300,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",7,10.803400,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",8,9.723800,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",9,7.520400,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",10,7.455200,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",11,9.940100,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Scalar fill",12,10.753200,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",0,0.214400,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",1,0.215800,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",2,0.215200,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",3,0.254700,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",4,0.260000,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",5,0.223400,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",6,0.312800,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",7,0.312400,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",8,0.310700,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",9,0.311700,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",10,0.318800,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",11,0.309800,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"SIMD fill",12,0.309200,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",0,0.046200,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",1,0.048800,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",2,0.047600,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",3,0.050600,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",4,0.048200,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",5,0.051300,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",6,0.048700,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",7,0.049400,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",8,0.047800,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",9,0.047700,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",10,0.056100,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",11,0.049400,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",ValueCubic,"Parallel fill",12,0.048700,88052FD17C8EEB9C
+"2D 256×256","fBm ×4",Cellular,"Point loop",0,20.869700,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",1,28.206100,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",2,29.993200,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",3,25.663300,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",4,25.994400,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",5,25.698400,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",6,23.887600,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",7,23.964300,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",8,25.110200,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",9,24.677300,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",10,23.245900,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",11,23.660900,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Point loop",12,23.797200,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",0,20.906000,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",1,20.514000,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",2,22.889600,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",3,23.072200,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",4,20.215500,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",5,17.590900,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",6,19.768700,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",7,18.088200,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",8,20.794100,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",9,19.836900,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",10,19.111200,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",11,20.944300,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Scalar fill",12,21.796700,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",0,0.902500,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",1,0.917900,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",2,0.900300,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",3,0.899800,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",4,0.898500,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",5,0.901800,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",6,0.902900,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",7,0.830900,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",8,0.823800,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",9,0.872600,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",10,0.920800,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",11,0.895300,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"SIMD fill",12,0.898400,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",0,0.111400,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",1,0.123300,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",2,0.116700,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",3,0.116400,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",4,0.121300,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",5,0.118900,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",6,0.115100,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",7,0.112500,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",8,0.115200,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",9,0.120100,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",10,0.113900,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",11,0.111700,37FE35DFBFA01AA8
+"2D 256×256","fBm ×4",Cellular,"Parallel fill",12,0.114400,37FE35DFBFA01AA8
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",0,4.273300,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",1,4.785800,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",2,3.859200,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",3,4.757900,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",4,4.867200,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",5,4.879800,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",6,4.767700,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",7,4.888000,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",8,4.863500,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",9,4.779900,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",10,4.895000,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",11,3.618100,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Point loop",12,3.222900,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",0,4.437100,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",1,4.429600,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",2,4.285700,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",3,4.441500,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",4,4.183400,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",5,4.700600,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",6,4.741000,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",7,4.687900,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",8,4.727100,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",9,3.833100,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",10,3.124300,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",11,3.025200,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Scalar fill",12,3.129100,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",0,0.460900,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",1,0.463100,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",2,0.468200,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",3,0.471400,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",4,0.465000,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",5,0.463500,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",6,0.471200,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",7,0.454300,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",8,0.458900,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",9,0.460400,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",10,0.471100,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",11,0.448500,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"SIMD fill",12,0.446900,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",0,0.048200,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",1,0.054100,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",2,0.054800,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",3,0.054600,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",4,0.057200,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",5,0.054100,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",6,0.061100,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",7,0.054400,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",8,0.054600,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",9,0.057700,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",10,0.076800,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",11,0.048900,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2,"Parallel fill",12,0.049400,A179AA1EAD4F8852
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",0,3.170100,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",1,3.736100,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",2,4.227700,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",3,4.328800,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",4,4.383500,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",5,3.850000,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",6,2.983600,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",7,3.101400,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",8,3.032300,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",9,2.980100,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",10,2.969200,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",11,3.704400,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Point loop",12,4.547200,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",0,4.066400,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",1,3.680600,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",2,4.006200,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",3,4.111800,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",4,3.563400,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",5,3.640700,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",6,3.788500,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",7,4.019700,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",8,3.723200,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",9,3.470900,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",10,3.975200,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",11,3.754300,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Scalar fill",12,3.969400,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",0,1.249000,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",1,1.262100,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",2,1.249400,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",3,1.239200,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",4,1.242100,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",5,1.242800,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",6,1.229100,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",7,1.230800,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",8,1.220800,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",9,1.233500,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",10,1.206900,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",11,1.218000,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"SIMD fill",12,1.204300,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",0,0.092100,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",1,0.097100,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",2,0.098500,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",3,0.097000,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",4,0.097700,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",5,0.099500,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",6,0.102500,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",7,0.097200,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",8,0.097100,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",9,0.097600,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",10,0.098500,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",11,0.097900,CCB90D79BC35BAF3
+"3D 16×256×16","Single",OpenSimplex2S,"Parallel fill",12,0.097000,CCB90D79BC35BAF3
+"3D 16×256×16","Single",Perlin,"Point loop",0,3.414000,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",1,3.596700,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",2,3.460400,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",3,3.593900,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",4,3.534200,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",5,3.546300,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",6,3.465900,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",7,3.619600,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",8,3.333400,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",9,3.524400,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",10,3.478700,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",11,3.147500,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Point loop",12,3.571700,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",0,3.081200,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",1,3.532500,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",2,3.436900,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",3,3.613100,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",4,3.853100,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",5,3.462500,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",6,3.036100,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",7,2.935200,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",8,3.126100,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",9,3.147700,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",10,3.171700,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",11,3.197700,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Scalar fill",12,3.115100,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",0,0.148700,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",1,0.149400,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",2,0.159700,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",3,0.149800,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",4,0.149200,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",5,0.132000,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",6,0.110700,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",7,0.114300,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",8,0.131500,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",9,0.117400,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",10,0.130400,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",11,0.131800,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"SIMD fill",12,0.115800,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",0,0.017200,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",1,0.017500,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",2,0.015900,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",3,0.017000,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",4,0.016800,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",5,0.016200,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",6,0.017100,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",7,0.017100,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",8,0.016500,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",9,0.017200,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",10,0.016700,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",11,0.017000,98CEEF5E86A5E915
+"3D 16×256×16","Single",Perlin,"Parallel fill",12,0.016400,98CEEF5E86A5E915
+"3D 16×256×16","Single",Value,"Point loop",0,2.009600,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",1,2.098300,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",2,2.132100,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",3,2.146000,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",4,2.125000,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",5,2.132400,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",6,2.147600,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",7,1.906700,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",8,1.973500,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",9,2.161300,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",10,1.606900,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",11,2.139400,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Point loop",12,2.138600,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",0,1.650100,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",1,1.207400,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",2,1.569400,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",3,1.356600,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",4,1.322200,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",5,1.641100,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",6,1.643500,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",7,1.576500,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",8,1.459900,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",9,1.142800,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",10,1.066300,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",11,1.641400,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Scalar fill",12,1.655700,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",0,0.047900,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",1,0.054400,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",2,0.051300,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",3,0.063700,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",4,0.067800,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",5,0.069500,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",6,0.065700,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",7,0.067800,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",8,0.067800,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",9,0.063300,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",10,0.056700,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",11,0.067500,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"SIMD fill",12,0.053000,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",0,0.011600,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",1,0.022600,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",2,0.030500,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",3,0.023500,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",4,0.024800,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",5,0.022000,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",6,0.020100,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",7,0.021500,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",8,0.026000,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",9,0.022600,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",10,0.022200,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",11,0.022400,48F32DF5739741A7
+"3D 16×256×16","Single",Value,"Parallel fill",12,0.021100,48F32DF5739741A7
+"3D 16×256×16","Single",ValueCubic,"Point loop",0,10.267700,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",1,9.307500,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",2,9.371100,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",3,9.980800,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",4,10.838500,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",5,10.956700,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",6,11.325900,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",7,10.321700,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",8,10.073700,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",9,10.225900,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",10,10.998100,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",11,10.822700,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Point loop",12,10.011600,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",0,10.625300,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",1,10.951100,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",2,10.540600,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",3,10.926200,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",4,10.887200,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",5,10.290100,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",6,10.459500,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",7,10.898100,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",8,10.320200,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",9,10.515700,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",10,10.656500,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",11,10.671100,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Scalar fill",12,10.436100,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",0,0.853900,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",1,0.877600,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",2,0.882600,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",3,0.853100,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",4,0.865000,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",5,0.865800,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",6,0.868700,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",7,0.869400,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",8,0.898600,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",9,0.882000,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",10,0.863200,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",11,0.871000,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"SIMD fill",12,0.904800,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",0,0.465400,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",1,0.119500,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",2,0.114100,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",3,0.113800,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",4,0.338100,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",5,0.138800,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",6,0.150900,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",7,0.114200,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",8,0.113700,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",9,0.114500,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",10,0.147300,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",11,0.537500,B9605F7EF4771A17
+"3D 16×256×16","Single",ValueCubic,"Parallel fill",12,0.155700,B9605F7EF4771A17
+"3D 16×256×16","Single",Cellular,"Point loop",0,16.836500,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",1,15.833600,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",2,16.418800,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",3,16.741600,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",4,16.836800,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",5,16.521000,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",6,16.708400,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",7,16.735600,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",8,16.594900,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",9,15.116700,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",10,15.186800,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",11,15.316000,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Point loop",12,15.178600,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",0,14.991700,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",1,15.416900,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",2,16.323900,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",3,15.966400,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",4,17.031100,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",5,16.655100,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",6,16.007200,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",7,16.429200,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",8,16.647000,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",9,16.353800,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",10,16.120200,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",11,16.230100,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Scalar fill",12,15.641000,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",0,0.351800,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",1,0.353300,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",2,0.352900,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",3,0.354500,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",4,0.344300,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",5,0.344700,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",6,0.347400,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",7,0.350300,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",8,0.359100,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",9,0.350600,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",10,0.365000,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",11,0.354500,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"SIMD fill",12,0.368400,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",0,0.114400,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",1,0.119600,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",2,0.207400,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",3,0.119800,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",4,0.112200,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",5,0.116700,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",6,0.118900,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",7,0.118200,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",8,0.102700,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",9,0.128600,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",10,0.120400,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",11,0.118700,DBD4CEC63BA9F16B
+"3D 16×256×16","Single",Cellular,"Parallel fill",12,0.115400,DBD4CEC63BA9F16B
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",0,21.808800,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",1,21.918000,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",2,23.638800,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",3,24.125000,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",4,23.838700,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",5,23.824400,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",6,23.814300,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",7,23.156100,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",8,23.430800,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",9,21.470400,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",10,20.865000,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",11,20.972900,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Point loop",12,21.318900,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",0,19.710900,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",1,20.846400,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",2,20.555600,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",3,20.633100,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",4,19.811700,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",5,20.399100,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",6,20.923300,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",7,21.210800,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",8,20.213800,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",9,20.615500,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",10,20.400900,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",11,22.173200,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Scalar fill",12,20.851600,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",0,1.670700,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",1,1.664900,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",2,1.655000,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",3,1.629300,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",4,1.650800,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",5,1.545800,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",6,1.693400,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",7,1.665100,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",8,1.639600,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",9,1.605500,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",10,1.528400,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",11,1.605500,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"SIMD fill",12,1.620000,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",0,0.133000,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",1,0.147400,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",2,0.135400,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",3,0.141100,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",4,0.141700,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",5,0.145100,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",6,0.137700,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",7,0.141700,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",8,0.141500,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",9,0.140600,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",10,0.142800,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",11,0.136200,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2,"Parallel fill",12,0.177500,BE52956BE0567FAC
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",0,17.625600,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",1,17.648800,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",2,16.480100,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",3,16.469100,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",4,16.331100,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",5,17.224400,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",6,16.212500,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",7,15.949400,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",8,15.886000,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",9,15.905400,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",10,15.577900,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",11,16.582600,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Point loop",12,17.465600,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",0,17.302600,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",1,14.554800,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",2,16.067200,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",3,16.912500,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",4,15.544500,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",5,13.162100,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",6,16.341200,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",7,15.081700,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",8,16.268300,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",9,15.449800,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",10,15.840500,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",11,16.343400,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Scalar fill",12,16.051000,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",0,5.134800,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",1,5.714900,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",2,5.488700,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",3,5.062200,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",4,5.162800,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",5,5.223200,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",6,5.613100,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",7,5.722600,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",8,5.338500,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",9,5.255100,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",10,5.471500,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",11,5.165800,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"SIMD fill",12,5.267300,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",0,0.390000,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",1,0.405900,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",2,0.403400,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",3,0.393900,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",4,0.391600,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",5,0.394800,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",6,0.390200,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",7,0.393500,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",8,0.412600,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",9,0.451700,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",10,0.433800,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",11,0.401400,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",OpenSimplex2S,"Parallel fill",12,0.377100,290CCE8E3E6E3744
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",0,13.342700,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",1,10.767400,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",2,14.368800,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",3,11.084400,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",4,11.606500,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",5,11.463100,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",6,13.929800,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",7,11.220100,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",8,14.245000,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",9,14.626500,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",10,15.139500,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",11,13.752600,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Point loop",12,14.084600,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",0,12.600900,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",1,11.257700,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",2,13.808800,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",3,14.297300,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",4,9.928600,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",5,11.484800,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",6,11.611900,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",7,14.945600,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",8,12.606400,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",9,9.926200,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",10,13.605700,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",11,15.687100,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Scalar fill",12,13.659500,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",0,0.581700,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",1,0.823100,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",2,0.998100,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",3,1.131300,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",4,0.810200,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",5,0.581000,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",6,0.620100,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",7,0.576200,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",8,0.568300,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",9,0.688500,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",10,0.920900,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",11,0.840000,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"SIMD fill",12,0.828000,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",0,0.061600,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",1,0.063800,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",2,0.063700,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",3,0.069100,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",4,0.071600,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",5,0.066800,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",6,0.062500,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",7,0.068300,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",8,0.067600,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",9,0.062900,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",10,0.061500,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",11,0.061900,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Perlin,"Parallel fill",12,0.066500,9404D2D091BCFB97
+"3D 16×256×16","fBm ×4",Value,"Point loop",0,8.419300,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",1,8.697300,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",2,6.889800,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",3,8.862900,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",4,9.358300,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",5,8.739400,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",6,8.989400,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",7,8.717500,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",8,7.579000,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",9,8.521800,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",10,9.256600,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",11,9.373400,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Point loop",12,8.406000,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",0,5.953600,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",1,5.748700,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",2,6.201600,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",3,7.153900,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",4,6.383100,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",5,6.884500,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",6,7.265400,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",7,5.192200,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",8,8.044600,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",9,8.341700,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",10,7.340800,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",11,7.236800,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Scalar fill",12,7.637400,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",0,0.354700,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",1,0.346900,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",2,0.374000,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",3,0.398600,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",4,0.347200,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",5,0.317600,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",6,0.342000,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",7,0.358700,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",8,0.336900,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",9,0.417100,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",10,0.342200,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",11,0.321900,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"SIMD fill",12,0.222100,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",0,0.054100,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",1,0.050800,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",2,0.038000,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",3,0.038500,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",4,0.045600,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",5,0.036000,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",6,0.041300,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",7,0.035200,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",8,0.038000,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",9,0.038800,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",10,0.052500,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",11,0.035900,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",Value,"Parallel fill",12,0.036100,FCCB7DE59DAB1FFD
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",0,40.510400,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",1,47.195500,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",2,36.738100,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",3,40.656200,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",4,39.958800,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",5,43.422300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",6,43.876800,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",7,41.124000,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",8,40.488800,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",9,39.114900,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",10,38.638500,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",11,41.509600,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Point loop",12,41.546200,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",0,42.193000,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",1,46.673300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",2,50.718400,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",3,44.919400,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",4,40.194300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",5,43.883800,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",6,42.753300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",7,39.683900,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",8,44.821500,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",9,43.904300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",10,42.709300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",11,47.191900,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Scalar fill",12,47.790900,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",0,3.606800,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",1,3.598100,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",2,3.637500,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",3,3.603300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",4,3.621300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",5,3.579800,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",6,3.569200,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",7,3.584400,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",8,3.610800,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",9,3.565200,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",10,3.575900,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",11,3.581100,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"SIMD fill",12,3.600500,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",0,0.131400,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",1,0.139800,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",2,0.139300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",3,0.139700,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",4,0.143300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",5,0.151300,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",6,0.138600,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",7,0.137600,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",8,0.140400,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",9,0.138200,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",10,0.137600,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",11,0.149200,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",ValueCubic,"Parallel fill",12,0.140800,1BAC0D293F6D2168
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",0,53.370000,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",1,63.532000,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",2,66.235900,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",3,65.173700,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",4,65.282400,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",5,61.274000,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",6,61.853500,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",7,61.842200,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",8,64.894900,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",9,68.632500,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",10,62.771900,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",11,62.222100,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Point loop",12,62.280700,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",0,61.320000,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",1,58.383800,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",2,55.942200,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",3,66.126600,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",4,64.841100,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",5,57.168000,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",6,61.820100,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",7,64.460600,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",8,59.507000,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",9,61.763000,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",10,61.844300,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",11,64.333800,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Scalar fill",12,62.423100,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",0,1.828000,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",1,1.835800,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",2,1.739800,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",3,1.799400,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",4,1.543700,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",5,1.546000,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",6,1.820400,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",7,1.824100,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",8,1.818800,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",9,1.391200,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",10,1.751700,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",11,1.495800,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"SIMD fill",12,1.380400,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",0,0.146800,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",1,0.178500,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",2,0.176900,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",3,0.149600,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",4,0.143200,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",5,0.143500,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",6,0.141100,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",7,0.144600,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",8,0.143300,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",9,0.145100,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",10,0.147700,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",11,0.142400,A56CBF034935AF53
+"3D 16×256×16","fBm ×4",Cellular,"Parallel fill",12,0.140200,A56CBF034935AF53
