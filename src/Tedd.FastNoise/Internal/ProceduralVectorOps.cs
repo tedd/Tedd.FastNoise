@@ -42,7 +42,9 @@ internal readonly struct ProceduralVectorOps : ISimdOps<Vector<float>, Vector<in
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> LessThanF(Vector<float> a, Vector<float> b) => VectorOps.LessThanF(a, b);
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> GreaterThanF(Vector<float> a, Vector<float> b) => VectorOps.GreaterThanF(a, b);
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> SelectF(Vector<int> mask, Vector<float> yes, Vector<float> no) => VectorOps.SelectF(mask, yes, no);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> AndF(Vector<int> mask, Vector<float> value) => VectorOps.AndF(mask, value);
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> SelectI(Vector<int> mask, Vector<int> yes, Vector<int> no) => VectorOps.SelectI(mask, yes, no);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> AsInt(Vector<float> value) => VectorOps.AsInt(value);
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> FlipSign(Vector<float> value, Vector<int> signBits) => VectorOps.FlipSign(value, signBits);
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> Gather(ReadOnlySpan<float> table, Vector<int> indices) => VectorOps.Gather(table, indices);
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> Load(ReadOnlySpan<float> source) => VectorOps.Load(source);

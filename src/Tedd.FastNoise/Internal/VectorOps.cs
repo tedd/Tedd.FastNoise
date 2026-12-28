@@ -78,7 +78,22 @@ internal readonly unsafe struct VectorOps : ISimdOps<Vector<float>, Vector<int>>
     public static Vector<float> Floor(Vector<float> a) => Vector.Floor(a);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Vector<int> ToInt(Vector<float> a) => Vector.ConvertToInt32(a);
+    public static Vector<int> ToInt(Vector<float> a)
+    {
+        if (Avx.IsSupported && Vector<float>.Count == Vector256<float>.Count)
+        {
+            Vector256<int> res = Avx.ConvertToVector256Int32WithTruncation(Unsafe.As<Vector<float>, Vector256<float>>(ref a));
+            return Unsafe.As<Vector256<int>, Vector<int>>(ref res);
+        }
+
+        if (Sse2.IsSupported && Vector<float>.Count == Vector128<float>.Count)
+        {
+            Vector128<int> res = Sse2.ConvertToVector128Int32WithTruncation(Unsafe.As<Vector<float>, Vector128<float>>(ref a));
+            return Unsafe.As<Vector128<int>, Vector<int>>(ref res);
+        }
+
+        return Vector.ConvertToInt32(a);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<float> ToFloat(Vector<int> a) => Vector.ConvertToSingle(a);
@@ -127,11 +142,58 @@ internal readonly unsafe struct VectorOps : ISimdOps<Vector<float>, Vector<int>>
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<float> SelectF(Vector<int> mask, Vector<float> ifTrue, Vector<float> ifFalse)
-        => Vector.ConditionalSelect(Vector.AsVectorSingle(mask), ifTrue, ifFalse);
+    {
+        if (Avx.IsSupported && Vector<float>.Count == Vector256<float>.Count)
+        {
+            Vector256<float> res = Avx.BlendVariable(
+                Unsafe.As<Vector<float>, Vector256<float>>(ref ifFalse),
+                Unsafe.As<Vector<float>, Vector256<float>>(ref ifTrue),
+                Unsafe.As<Vector<int>, Vector256<float>>(ref mask));
+            return Unsafe.As<Vector256<float>, Vector<float>>(ref res);
+        }
+
+        if (Sse41.IsSupported && Vector<float>.Count == Vector128<float>.Count)
+        {
+            Vector128<float> res = Sse41.BlendVariable(
+                Unsafe.As<Vector<float>, Vector128<float>>(ref ifFalse),
+                Unsafe.As<Vector<float>, Vector128<float>>(ref ifTrue),
+                Unsafe.As<Vector<int>, Vector128<float>>(ref mask));
+            return Unsafe.As<Vector128<float>, Vector<float>>(ref res);
+        }
+
+        return Vector.ConditionalSelect(Vector.AsVectorSingle(mask), ifTrue, ifFalse);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector<float> AndF(Vector<int> mask, Vector<float> value)
+        => Vector.BitwiseAnd(Vector.AsVectorSingle(mask), value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<int> SelectI(Vector<int> mask, Vector<int> ifTrue, Vector<int> ifFalse)
-        => Vector.ConditionalSelect(mask, ifTrue, ifFalse);
+    {
+        if (Avx.IsSupported && Vector<int>.Count == Vector256<int>.Count)
+        {
+            Vector256<int> res = Avx.BlendVariable(
+                Unsafe.As<Vector<int>, Vector256<float>>(ref ifFalse),
+                Unsafe.As<Vector<int>, Vector256<float>>(ref ifTrue),
+                Unsafe.As<Vector<int>, Vector256<float>>(ref mask)).AsInt32();
+            return Unsafe.As<Vector256<int>, Vector<int>>(ref res);
+        }
+
+        if (Sse41.IsSupported && Vector<int>.Count == Vector128<int>.Count)
+        {
+            Vector128<int> res = Sse41.BlendVariable(
+                Unsafe.As<Vector<int>, Vector128<float>>(ref ifFalse),
+                Unsafe.As<Vector<int>, Vector128<float>>(ref ifTrue),
+                Unsafe.As<Vector<int>, Vector128<float>>(ref mask)).AsInt32();
+            return Unsafe.As<Vector128<int>, Vector<int>>(ref res);
+        }
+
+        return Vector.ConditionalSelect(mask, ifTrue, ifFalse);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector<int> AsInt(Vector<float> value) => Vector.AsVectorInt32(value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<float> FlipSign(Vector<float> value, Vector<int> signBits)

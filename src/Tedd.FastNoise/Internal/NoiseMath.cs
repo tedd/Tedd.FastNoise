@@ -40,8 +40,9 @@ internal static class NoiseMath
         where TF : struct
         where TI : struct
     {
-        TI negative = TOps.LessThanF(a, TOps.F(0f));
-        TF nudged = TOps.Add(a, TOps.SelectF(negative, TOps.F(-0.5f), TOps.F(0.5f)));
+        // Copying the sign bit of 'a' onto 0.5f produces -0.5f for negative inputs and +0.5f for positive;
+        // for -0.0f both (-0.0f - 0.5f) and (-0.0f + 0.5f) truncate to 0, preserving bit-exactness across all IEEE-754 floats.
+        TF nudged = TOps.Add(a, TOps.FlipSign(TOps.F(0.5f), TOps.AsInt(a)));
         return TOps.ToInt(nudged);
     }
 

@@ -115,7 +115,13 @@ internal readonly struct ScalarOps : ISimdOps<float, int>
     public static float SelectF(int mask, float ifTrue, float ifFalse) => mask != 0 ? ifTrue : ifFalse;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float AndF(int mask, float value) => mask != 0 ? value : 0f;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int SelectI(int mask, int ifTrue, int ifFalse) => mask != 0 ? ifTrue : ifFalse;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int AsInt(float value) => BitConverter.SingleToInt32Bits(value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float FlipSign(float value, int signBits)

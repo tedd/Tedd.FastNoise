@@ -80,8 +80,8 @@ internal static class OpenSimplex2Kernel
         TI upper = TOps.GreaterThanF(y0, x0);
         TF x1 = TOps.Add(x0, TOps.SelectF(upper, TOps.F(G2), TOps.F(G2 - 1)));
         TF y1 = TOps.Add(y0, TOps.SelectF(upper, TOps.F(G2 - 1), TOps.F(G2)));
-        TI i1 = TOps.AddI(i, TOps.SelectI(upper, TOps.I(0), px));
-        TI j1 = TOps.AddI(j, TOps.SelectI(upper, py, TOps.I(0)));
+        TI i1 = TOps.AddI(i, TOps.AndI(TOps.NotI(upper), px));
+        TI j1 = TOps.AddI(j, TOps.AndI(upper, py));
 
         TF b = TOps.Sub(TOps.Sub(TOps.F(0.5f), TOps.Mul(x1, x1)), TOps.Mul(y1, y1));
         TF n1 = Falloff2<TOps, TF, TI>(b, Hashing.GradCoord2<TOps, TF, TI>(seed, i1, j1, x1, y1));
@@ -98,7 +98,7 @@ internal static class OpenSimplex2Kernel
     {
         TI inside = TOps.GreaterThanF(t, TOps.F(0f));
         TF t2 = TOps.Mul(t, t);
-        return TOps.SelectF(inside, TOps.Mul(TOps.Mul(t2, t2), gradient), TOps.F(0f));
+        return TOps.AndF(inside, TOps.Mul(TOps.Mul(t2, t2), gradient));
     }
 
     /// <summary>Samples 3D OpenSimplex2 noise on pre-rotated coordinates. Output is approximately [-1, 1].</summary>
@@ -124,9 +124,15 @@ internal static class OpenSimplex2Kernel
         TI yNSign = TOps.OrI(TOps.ToInt(TOps.Sub(TOps.F(-1f), y0)), one);
         TI zNSign = TOps.OrI(TOps.ToInt(TOps.Sub(TOps.F(-1f), z0)), one);
 
-        TF ax0 = TOps.Mul(TOps.ToFloat(xNSign), TOps.Neg(x0));
-        TF ay0 = TOps.Mul(TOps.ToFloat(yNSign), TOps.Neg(y0));
-        TF az0 = TOps.Mul(TOps.ToFloat(zNSign), TOps.Neg(z0));
+        // Cache float conversions and prime products once (negated between pass 0 and pass 1;
+        // xNSign is guaranteed odd so -xNSign never overflows int32 and -(float)xNSign == (float)(-xNSign)).
+        TF xNSignF = TOps.ToFloat(xNSign);
+        TF yNSignF = TOps.ToFloat(yNSign);
+        TF zNSignF = TOps.ToFloat(zNSign);
+
+        TF ax0 = TOps.Mul(xNSignF, TOps.Neg(x0));
+        TF ay0 = TOps.Mul(yNSignF, TOps.Neg(y0));
+        TF az0 = TOps.Mul(zNSignF, TOps.Neg(z0));
 
         i = Hashing.Prime<TOps, TF, TI>(i, Hashing.PrimeX);
         j = Hashing.Prime<TOps, TF, TI>(j, Hashing.PrimeY);
@@ -135,13 +141,15 @@ internal static class OpenSimplex2Kernel
         TI px = TOps.I(Hashing.PrimeX);
         TI py = TOps.I(Hashing.PrimeY);
         TI pz = TOps.I(Hashing.PrimeZ);
+        TI xNSignPx = TOps.MulI(xNSign, px);
+        TI yNSignPy = TOps.MulI(yNSign, py);
+        TI zNSignPz = TOps.MulI(zNSign, pz);
         TF zero = TOps.F(0f);
 
         TF value = zero;
         TF a = TOps.Sub(TOps.Sub(TOps.F(0.6f), TOps.Mul(x0, x0)), TOps.Add(TOps.Mul(y0, y0), TOps.Mul(z0, z0)));
 
-        // Two passes over the two offset lattices. The reference loops with an early break; unrolled
-        // here so the second pass can specialise away the work that only feeds a third iteration.
+        // Two passes over the two offset lattices.
         for (int pass = 0; ; pass++)
         {
             // The corner the sample sits in.
@@ -149,7 +157,7 @@ internal static class OpenSimplex2Kernel
                 TI inside = TOps.GreaterThanF(a, zero);
                 TF a2 = TOps.Mul(a, a);
                 TF contribution = TOps.Mul(TOps.Mul(a2, a2), Hashing.GradCoord3<TOps, TF, TI>(seed, i, j, k, x0, y0, z0));
-                value = TOps.Add(value, TOps.SelectF(inside, contribution, zero));
+                value = TOps.Add(value, TOps.AndF(inside, contribution));
             }
 
             // The nearest face neighbour, along whichever axis the sample leans toward.
@@ -163,18 +171,18 @@ internal static class OpenSimplex2Kernel
                 TF axis = TOps.SelectF(leanX, ax0, TOps.SelectF(leanY, ay0, az0));
                 TF b = TOps.Sub(TOps.Add(TOps.Add(a, axis), axis), TOps.F(1f));
 
-                TI ni = TOps.SubI(i, TOps.SelectI(leanX, TOps.MulI(xNSign, px), TOps.I(0)));
-                TI nj = TOps.SubI(j, TOps.SelectI(leanY, TOps.MulI(yNSign, py), TOps.I(0)));
-                TI nk = TOps.SubI(k, TOps.SelectI(leanZ, TOps.MulI(zNSign, pz), TOps.I(0)));
+                TI ni = TOps.SubI(i, TOps.AndI(leanX, xNSignPx));
+                TI nj = TOps.SubI(j, TOps.AndI(leanY, yNSignPy));
+                TI nk = TOps.SubI(k, TOps.AndI(leanZ, zNSignPz));
 
-                TF nx = TOps.Add(x0, TOps.SelectF(leanX, TOps.ToFloat(xNSign), zero));
-                TF ny = TOps.Add(y0, TOps.SelectF(leanY, TOps.ToFloat(yNSign), zero));
-                TF nz = TOps.Add(z0, TOps.SelectF(leanZ, TOps.ToFloat(zNSign), zero));
+                TF nx = TOps.Add(x0, TOps.AndF(leanX, xNSignF));
+                TF ny = TOps.Add(y0, TOps.AndF(leanY, yNSignF));
+                TF nz = TOps.Add(z0, TOps.AndF(leanZ, zNSignF));
 
                 TI inside = TOps.GreaterThanF(b, zero);
                 TF b2 = TOps.Mul(b, b);
                 TF contribution = TOps.Mul(TOps.Mul(b2, b2), Hashing.GradCoord3<TOps, TF, TI>(seed, ni, nj, nk, nx, ny, nz));
-                value = TOps.Add(value, TOps.SelectF(inside, contribution, zero));
+                value = TOps.Add(value, TOps.AndF(inside, contribution));
             }
 
             if (pass == 1)
@@ -187,9 +195,9 @@ internal static class OpenSimplex2Kernel
             ay0 = TOps.Sub(TOps.F(0.5f), ay0);
             az0 = TOps.Sub(TOps.F(0.5f), az0);
 
-            x0 = TOps.Mul(TOps.ToFloat(xNSign), ax0);
-            y0 = TOps.Mul(TOps.ToFloat(yNSign), ay0);
-            z0 = TOps.Mul(TOps.ToFloat(zNSign), az0);
+            x0 = TOps.Mul(xNSignF, ax0);
+            y0 = TOps.Mul(yNSignF, ay0);
+            z0 = TOps.Mul(zNSignF, az0);
 
             a = TOps.Add(a, TOps.Sub(TOps.Sub(TOps.F(0.75f), ax0), TOps.Add(ay0, az0)));
 
@@ -197,9 +205,16 @@ internal static class OpenSimplex2Kernel
             j = TOps.AddI(j, TOps.AndI(TOps.ShiftRightArithmetic(yNSign, 1), py));
             k = TOps.AddI(k, TOps.AndI(TOps.ShiftRightArithmetic(zNSign, 1), pz));
 
-            xNSign = TOps.SubI(TOps.I(0), xNSign);
-            yNSign = TOps.SubI(TOps.I(0), yNSign);
-            zNSign = TOps.SubI(TOps.I(0), zNSign);
+            TI zeroI = TOps.I(0);
+            xNSign = TOps.SubI(zeroI, xNSign);
+            yNSign = TOps.SubI(zeroI, yNSign);
+            zNSign = TOps.SubI(zeroI, zNSign);
+            xNSignF = TOps.Neg(xNSignF);
+            yNSignF = TOps.Neg(yNSignF);
+            zNSignF = TOps.Neg(zNSignF);
+            xNSignPx = TOps.SubI(zeroI, xNSignPx);
+            yNSignPy = TOps.SubI(zeroI, yNSignPy);
+            zNSignPz = TOps.SubI(zeroI, zNSignPz);
 
             seed = TOps.NotI(seed);
         }

@@ -97,8 +97,16 @@ internal interface ISimdOps<TF, TI>
     /// <summary>Per-lane <c>mask != 0 ? ifTrue : ifFalse</c> over floats.</summary>
     static abstract TF SelectF(TI mask, TF ifTrue, TF ifFalse);
 
+    /// <summary>Per-lane <c>mask != 0 ? value : +0.0f</c> over floats when <paramref name="mask"/> is all-ones or zero.</summary>
+    static virtual TF AndF(TI mask, TF value) => TOpsDefaultSelect(mask, value);
+
+    private static TF TOpsDefaultSelect(TI mask, TF value) => throw new NotSupportedException();
+
     /// <summary>Per-lane <c>mask != 0 ? ifTrue : ifFalse</c> over integers.</summary>
     static abstract TI SelectI(TI mask, TI ifTrue, TI ifFalse);
+
+    /// <summary>Reinterprets float lanes as 32-bit integer bit patterns.</summary>
+    static virtual TI AsInt(TF value) => throw new NotSupportedException();
 
     /// <summary>
     /// Flips the sign of <paramref name="value"/> in lanes where the sign bit of <paramref name="signBits"/> is set.
