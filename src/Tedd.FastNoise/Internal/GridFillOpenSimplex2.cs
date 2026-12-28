@@ -484,6 +484,7 @@ internal static class GridFillOpenSimplex2
     }
 
     [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void Rows2Single(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, Span<float> destination, int firstRow, int rowCount, int destRowBase)
@@ -528,6 +529,7 @@ internal static class GridFillOpenSimplex2
     }
 
     [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void Rows2FBm(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, Span<float> destination, int firstRow, int rowCount, int destRowBase)
@@ -587,6 +589,7 @@ internal static class GridFillOpenSimplex2
     }
 
     [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void Rows2Ridged(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, Span<float> destination, int firstRow, int rowCount, int destRowBase)

@@ -60,7 +60,7 @@ internal static class OpenSimplex2SKernel
     }
 
     [SkipLocalsInit]
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     public static Vector256<float> Sample2Avx2(Vector256<int> seed, Vector256<float> x, Vector256<float> y)
     {
         Vector256<int> i = FastFloor256(x);
@@ -165,6 +165,7 @@ internal static class OpenSimplex2SKernel
     }
 
     [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static Vector256<float> Sample3Avx2(
         Vector256<int> seed, Vector256<float> x, Vector256<float> y, Vector256<float> z)
     {

@@ -1060,6 +1060,7 @@ internal static class GridFill
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void OpenSimplex2SRows2Core<TFractal>(
         FastNoiseLiteCore core,
         in FractalConfig fractal,
@@ -1168,6 +1169,7 @@ internal static class GridFill
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void OpenSimplex2SRows3Core<TTransform, TFractal>(
         FastNoiseLiteCore core,
         TTransform transform,
