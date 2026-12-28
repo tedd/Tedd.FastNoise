@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.Intrinsics.X86;
 using Tedd.FastNoise.Internal;
 using Tedd.FastNoise.Internal.Kernels;
 
@@ -62,16 +63,47 @@ public sealed partial class NoiseGenerator
         if (_noiseType == NoiseType.OpenSimplex2S)
         {
             FastNoiseLiteCore core = ReferenceCore();
+            bool useAvx2Os2S = backend != NoiseBackend.Scalar
+                && Avx2.IsSupported
+                && Vector<float>.Count == 8
+                && _fractalType is FractalType.None or FractalType.FBm or FractalType.Ridged or FractalType.PingPong;
+
             if (!plan.Parallel || region.Height <= 1)
             {
-                GridFill.ReferenceRows2(core, region, destination, 0, region.Height);
+                if (useAvx2Os2S)
+                {
+                    GridFill.OpenSimplex2SRows2(core, fractal, _seed, _frequency, region, _octaves, destination, 0, region.Height);
+                }
+                else
+                {
+                    GridFill.ReferenceRows2(core, region, destination, 0, region.Height);
+                }
                 return;
             }
 
             fixed (float* destPtr = destination)
             {
-                RefFill2State state = new() { Region = region, Destination = destPtr, Length = destination.Length };
-                RowScheduler.Run(destination, region.Height, true, workUnits, &ExecuteRefRows2, core, (nint)(&state));
+                if (useAvx2Os2S)
+                {
+                    Fill2State state = new()
+                    {
+                        Kernel = kernel,
+                        Fractal = fractal,
+                        Seed = _seed,
+                        Frequency = _frequency,
+                        Region = region,
+                        Octaves = _octaves,
+                        Fade = 1f,
+                        Destination = destPtr,
+                        Length = destination.Length,
+                    };
+                    RowScheduler.Run(destination, region.Height, true, workUnits, &ExecuteAvx2Os2SRows2, core, (nint)(&state));
+                }
+                else
+                {
+                    RefFill2State state = new() { Region = region, Destination = destPtr, Length = destination.Length };
+                    RowScheduler.Run(destination, region.Height, true, workUnits, &ExecuteRefRows2, core, (nint)(&state));
+                }
             }
             return;
         }
@@ -136,16 +168,47 @@ public sealed partial class NoiseGenerator
         if (_noiseType == NoiseType.OpenSimplex2S)
         {
             FastNoiseLiteCore core = ReferenceCore();
+            bool useAvx2Os2S = backend != NoiseBackend.Scalar
+                && Avx2.IsSupported
+                && Vector<float>.Count == 8
+                && _fractalType is FractalType.None or FractalType.FBm or FractalType.Ridged or FractalType.PingPong;
+
             if (!plan.Parallel || totalRows <= 1)
             {
-                GridFill.ReferenceRows3(core, region, destination, 0, totalRows);
+                if (useAvx2Os2S)
+                {
+                    GridFill.OpenSimplex2SRows3(core, kernel, fractal, _seed, _frequency, region, _octaves, destination, 0, totalRows);
+                }
+                else
+                {
+                    GridFill.ReferenceRows3(core, region, destination, 0, totalRows);
+                }
                 return;
             }
 
             fixed (float* destPtr = destination)
             {
-                RefFill3State state = new() { Region = region, Destination = destPtr, Length = destination.Length };
-                RowScheduler.Run(destination, totalRows, true, workUnits, &ExecuteRefRows3, core, (nint)(&state));
+                if (useAvx2Os2S)
+                {
+                    Fill3State state = new()
+                    {
+                        Kernel = kernel,
+                        Fractal = fractal,
+                        Seed = _seed,
+                        Frequency = _frequency,
+                        Region = region,
+                        Octaves = _octaves,
+                        Fade = 1f,
+                        Destination = destPtr,
+                        Length = destination.Length,
+                    };
+                    RowScheduler.Run(destination, totalRows, true, workUnits, &ExecuteAvx2Os2SRows3, core, (nint)(&state));
+                }
+                else
+                {
+                    RefFill3State state = new() { Region = region, Destination = destPtr, Length = destination.Length };
+                    RowScheduler.Run(destination, totalRows, true, workUnits, &ExecuteRefRows3, core, (nint)(&state));
+                }
             }
             return;
         }
@@ -257,6 +320,18 @@ public sealed partial class NoiseGenerator
     {
         ref RefFill3State s = ref *(RefFill3State*)statePtr;
         GridFill.ReferenceRows3((FastNoiseLiteCore)target!, s.Region, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteAvx2Os2SRows2(object? target, nint statePtr, int first, int count)
+    {
+        ref Fill2State s = ref *(Fill2State*)statePtr;
+        GridFill.OpenSimplex2SRows2((FastNoiseLiteCore)target!, s.Fractal, s.Seed, s.Frequency, s.Region, s.Octaves, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteAvx2Os2SRows3(object? target, nint statePtr, int first, int count)
+    {
+        ref Fill3State s = ref *(Fill3State*)statePtr;
+        GridFill.OpenSimplex2SRows3((FastNoiseLiteCore)target!, s.Kernel, s.Fractal, s.Seed, s.Frequency, s.Region, s.Octaves, new Span<float>(s.Destination, s.Length), first, count);
     }
 
     /// <summary>Allocates an array and fills it with 2D noise over <paramref name="region"/>.</summary>

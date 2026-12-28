@@ -49,7 +49,8 @@ internal static unsafe class GridFillRowCache
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase = 0)
     {
         if (!Avx2.IsSupported || Vector<float>.Count != 8 || region.Width < 8 || rowCount <= 0)
         {
@@ -64,16 +65,16 @@ internal static unsafe class GridFillRowCache
         switch (kernel.NoiseType)
         {
             case NoiseType.Value:
-                FillValue2D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                FillValue2D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 return true;
             case NoiseType.ValueCubic:
-                FillValueCubic2D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                FillValueCubic2D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 return true;
             case NoiseType.Perlin:
-                FillPerlin2D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                FillPerlin2D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 return true;
             case NoiseType.Cellular:
-                FillCellular2D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                FillCellular2D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 return true;
             default:
                 return false;
@@ -91,7 +92,8 @@ internal static unsafe class GridFillRowCache
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase = 0)
     {
         if (!Avx2.IsSupported || Vector<float>.Count != 8 || region.Width < 8 || rowCount <= 0)
         {
@@ -111,16 +113,16 @@ internal static unsafe class GridFillRowCache
         switch (kernel.NoiseType)
         {
             case NoiseType.Value:
-                FillValue3D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                FillValue3D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 return true;
             case NoiseType.ValueCubic:
-                FillValueCubic3D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                FillValueCubic3D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 return true;
             case NoiseType.Perlin:
-                FillPerlin3D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                FillPerlin3D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 return true;
             case NoiseType.Cellular:
-                FillCellular3D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                FillCellular3D(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 return true;
             default:
                 return false;
@@ -304,7 +306,7 @@ internal static unsafe class GridFillRowCache
     private static void FillTailRows2(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, float lastOctaveFade,
-        Span<float> destination, int firstRow, int rowCount, int vecWidth)
+        Span<float> destination, int firstRow, int rowCount, int vecWidth, int destRowBase)
     {
         int width = region.Width;
         float step = region.Step;
@@ -314,7 +316,7 @@ internal static unsafe class GridFillRowCache
         for (int row = firstRow; row < endRow; row++)
         {
             float worldY = originY + (row * step);
-            int rowStart = row * width;
+            int rowStart = (row - destRowBase) * width;
             for (int col = vecWidth; col < width; col++)
             {
                 float x = originX + (col * step);
@@ -329,7 +331,7 @@ internal static unsafe class GridFillRowCache
     private static void FillTailRows3(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion3D region, int octaves, float lastOctaveFade,
-        Span<float> destination, int firstRow, int rowCount, int vecWidth)
+        Span<float> destination, int firstRow, int rowCount, int vecWidth, int destRowBase)
     {
         int width = region.Width;
         int height = region.Height;
@@ -343,7 +345,7 @@ internal static unsafe class GridFillRowCache
         for (int row = firstRow; row < endRow; row++)
         {
             float worldY = originY + (y * step);
-            int rowStart = row * width;
+            int rowStart = (row - destRowBase) * width;
             for (int col = vecWidth; col < width; col++)
             {
                 float x = originX + (col * step);
@@ -370,7 +372,7 @@ internal static unsafe class GridFillRowCache
     private static void FillValue2D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, float lastOctaveFade,
-        Span<float> destination, int firstRow, int rowCount)
+        Span<float> destination, int firstRow, int rowCount, int destRowBase)
     {
         const int MaxStripVecs = 8; // 64 columns per strip
         int width = region.Width;
@@ -480,7 +482,7 @@ internal static unsafe class GridFillRowCache
                             hasCache = true;
                         }
 
-                        int rowBase = ((tileRow + r) * width) + colBase;
+                        int rowBase = ((tileRow - destRowBase + r) * width) + colBase;
                         for (int v = 0; v < stripVecs; v++)
                         {
                             Vector256<float> val = Lerp256(xf0Buf[v], xf1Buf[v], vYs);
@@ -507,7 +509,7 @@ internal static unsafe class GridFillRowCache
 
         if (vecWidth < width)
         {
-            FillTailRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth);
+            FillTailRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth, destRowBase);
         }
     }
 
@@ -515,7 +517,7 @@ internal static unsafe class GridFillRowCache
     private static void FillValue3D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion3D region, int octaves, float lastOctaveFade,
-        Span<float> destination, int firstRow, int rowCount)
+        Span<float> destination, int firstRow, int rowCount, int destRowBase)
     {
         const int MaxStripVecs = 8; // 64 columns per strip
         int width = region.Width;
@@ -649,7 +651,7 @@ internal static unsafe class GridFillRowCache
                             hasCache = true;
                         }
 
-                        int rowBase = ((curRow + r) * width) + colBase;
+                        int rowBase = ((curRow - destRowBase + r) * width) + colBase;
                         for (int v = 0; v < stripVecs; v++)
                         {
                             Vector256<float> yf0 = Lerp256(xf00Buf[v], xf10Buf[v], vYs);
@@ -688,7 +690,7 @@ internal static unsafe class GridFillRowCache
 
         if (vecWidth < width)
         {
-            FillTailRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth);
+            FillTailRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth, destRowBase);
         }
     }
 
@@ -716,7 +718,7 @@ internal static unsafe class GridFillRowCache
     private static void FillValueCubic2D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, float lastOctaveFade,
-        Span<float> destination, int firstRow, int rowCount)
+        Span<float> destination, int firstRow, int rowCount, int destRowBase)
     {
         const int MaxStripVecs = 8;
         int width = region.Width;
@@ -860,7 +862,7 @@ internal static unsafe class GridFillRowCache
                             hasCache = true;
                         }
 
-                        int rowBase = ((tileRow + r) * width) + colBase;
+                        int rowBase = ((tileRow - destRowBase + r) * width) + colBase;
                         for (int v = 0; v < stripVecs; v++)
                         {
                             Vector256<float> sum = Avx.Multiply(vYs3, pBuf[v]);
@@ -891,7 +893,7 @@ internal static unsafe class GridFillRowCache
 
         if (vecWidth < width)
         {
-            FillTailRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth);
+            FillTailRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth, destRowBase);
         }
     }
 
@@ -899,7 +901,7 @@ internal static unsafe class GridFillRowCache
     private static void FillValueCubic3D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion3D region, int octaves, float lastOctaveFade,
-        Span<float> destination, int firstRow, int rowCount)
+        Span<float> destination, int firstRow, int rowCount, int destRowBase)
     {
         const int MaxStripVecs = 4; // 32 columns per strip -> 4 KiB L1-resident cache
         int width = region.Width;
@@ -1049,7 +1051,7 @@ internal static unsafe class GridFillRowCache
                             hasCache = true;
                         }
 
-                        int rowBase = ((curRow + r) * width) + colBase;
+                        int rowBase = ((curRow - destRowBase + r) * width) + colBase;
                         for (int v = 0; v < stripVecs; v++)
                         {
                             Vector256<float>* cb = coeffBuf + (v * 16);
@@ -1091,7 +1093,7 @@ internal static unsafe class GridFillRowCache
 
         if (vecWidth < width)
         {
-            FillTailRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth);
+            FillTailRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth, destRowBase);
         }
     }
 
@@ -1184,7 +1186,7 @@ internal static unsafe class GridFillRowCache
     private static void FillPerlin2D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, float lastOctaveFade,
-        Span<float> destination, int firstRow, int rowCount)
+        Span<float> destination, int firstRow, int rowCount, int destRowBase)
     {
         const int MaxStripVecs = 8;
         int width = region.Width;
@@ -1308,7 +1310,7 @@ internal static unsafe class GridFillRowCache
                             hasCache = true;
                         }
 
-                        int rowBase = ((tileRow + r) * width) + colBase;
+                        int rowBase = ((tileRow - destRowBase + r) * width) + colBase;
                         for (int v = 0; v < stripVecs; v++)
                         {
                             Vector256<float>* eb = edgeBuf + (v * 8);
@@ -1343,7 +1345,7 @@ internal static unsafe class GridFillRowCache
 
         if (vecWidth < width)
         {
-            FillTailRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth);
+            FillTailRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth, destRowBase);
         }
     }
 
@@ -1420,7 +1422,7 @@ internal static unsafe class GridFillRowCache
     private static void FillPerlin3D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion3D region, int octaves, float lastOctaveFade,
-        Span<float> destination, int firstRow, int rowCount)
+        Span<float> destination, int firstRow, int rowCount, int destRowBase)
     {
         const int MaxStripVecs = 4; // 32 columns per strip -> 3 KiB L1-resident cache
         int width = region.Width;
@@ -1568,7 +1570,7 @@ internal static unsafe class GridFillRowCache
                             hasCache = true;
                         }
 
-                        int rowBase = ((curRow + r) * width) + colBase;
+                        int rowBase = ((curRow - destRowBase + r) * width) + colBase;
                         for (int v = 0; v < stripVecs; v++)
                         {
                             Vector256<float>* cb = cornerBuf + (v * 24);
@@ -1624,7 +1626,7 @@ internal static unsafe class GridFillRowCache
 
         if (vecWidth < width)
         {
-            FillTailRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth);
+            FillTailRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth, destRowBase);
         }
     }
 
@@ -1705,7 +1707,7 @@ internal static unsafe class GridFillRowCache
     private static void FillCellular2D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, float lastOctaveFade,
-        Span<float> destination, int firstRow, int rowCount)
+        Span<float> destination, int firstRow, int rowCount, int destRowBase)
     {
         const int MaxStripVecs = 8;
         int width = region.Width;
@@ -1780,7 +1782,7 @@ internal static unsafe class GridFillRowCache
                         if (!IsUniformInt256(xrVec, out int xr))
                         {
                             FillCellular2DStraddling(
-                                ref dstRef, ref rand2Ref, width, tileRow, tileRows, colOff, yBuf,
+                                ref dstRef, ref rand2Ref, width, tileRow - destRowBase, tileRows, colOff, yBuf,
                                 octSeed, vx, xrVec, distFunc, retType, jitter, jitterMod, needsDist1, needsHash,
                                 fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
                             continue;
@@ -1845,7 +1847,7 @@ internal static unsafe class GridFillRowCache
                             Vector256<float> val = EvalCellular2DCached(
                                 vx2Cache, absXCache, ryCache, hashCache,
                                 vyBase0, vyBase1, vyBase2, distFunc, retType, needsDist1, needsHash);
-                            WriteOrAccumulate(ref dstRef, ((tileRow + r) * width) + colOff, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                            WriteOrAccumulate(ref dstRef, ((tileRow - destRowBase + r) * width) + colOff, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
                         }
                     }
 
@@ -1868,7 +1870,7 @@ internal static unsafe class GridFillRowCache
 
         if (vecWidth < width)
         {
-            FillTailRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth);
+            FillTailRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth, destRowBase);
         }
     }
 
@@ -1939,7 +1941,7 @@ internal static unsafe class GridFillRowCache
     private static void FillCellular3D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion3D region, int octaves, float lastOctaveFade,
-        Span<float> destination, int firstRow, int rowCount)
+        Span<float> destination, int firstRow, int rowCount, int destRowBase)
     {
         const int MaxStripVecs = 8;
         int width = region.Width;
@@ -2030,7 +2032,7 @@ internal static unsafe class GridFillRowCache
                         if (!IsUniformInt256(xrVec, out int xr))
                         {
                             FillCellular3DStraddling(
-                                ref dstRef, ref rand3Ref, width, curRow, tileRows, colOff, yBuf,
+                                ref dstRef, ref rand3Ref, width, curRow - destRowBase, tileRows, colOff, yBuf,
                                 octSeed, vx, xrVec, zk, zr, vzBase0, vzBase1, vzBase2, zPrimedBase,
                                 distFunc, retType, jitter, jitterMod, needsDist1, needsHash,
                                 fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
@@ -2116,7 +2118,7 @@ internal static unsafe class GridFillRowCache
                             Vector256<float> val = EvalCellular3DCached(
                                 vx2Cache, absXCache, ryCache, vz2Cache, absZCache, hashCache,
                                 vyBase0, vyBase1, vyBase2, distFunc, retType, needsDist1, needsHash);
-                            WriteOrAccumulate(ref dstRef, ((curRow + r) * width) + colOff, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                            WriteOrAccumulate(ref dstRef, ((curRow - destRowBase + r) * width) + colOff, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
                         }
                     }
 
@@ -2149,7 +2151,7 @@ internal static unsafe class GridFillRowCache
 
         if (vecWidth < width)
         {
-            FillTailRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth);
+            FillTailRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, vecWidth, destRowBase);
         }
     }
 

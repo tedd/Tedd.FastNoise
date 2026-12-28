@@ -19,8 +19,9 @@ namespace Tedd.FastNoise.Procedural;
 public sealed class CompiledProceduralGraph
 {
     private delegate void Executor(ReadOnlySpan<double> inputs, Span<double> outputs);
+    private delegate void BatchExecutor(ReadOnlySpan<double> inputs, Span<double> outputs, int groupCount);
     private readonly Executor _execute;
-    private readonly Executor? _executeWide;
+    private readonly BatchExecutor? _executeWideBatch;
     private readonly ProceduralNode[] _nodes;
     private readonly int[] _outputs;
     private readonly ProceduralNoise?[] _noise;
@@ -34,7 +35,7 @@ public sealed class CompiledProceduralGraph
         UsesDynamicCode = RuntimeFeature.IsDynamicCodeSupported;
         _noise = nodes.Select(n => n.NoiseRequest is { } request ? new ProceduralNoise(request) : null).ToArray();
         _execute = UsesDynamicCode ? Compile() : EvaluateInterpreted;
-        _executeWide = UsesDynamicCode && Vector.IsHardwareAccelerated ? CompileWide() : null;
+        _executeWideBatch = UsesDynamicCode && Vector.IsHardwareAccelerated ? CompileWideBatch() : null;
     }
 
     /// <summary>Optimized, compacted, topologically ordered instructions shared by all backends.</summary>
@@ -50,7 +51,7 @@ public sealed class CompiledProceduralGraph
     /// <summary>Whether CPU execution uses a generated delegate rather than the AOT interpreter fallback.</summary>
     public bool UsesDynamicCode { get; }
     /// <summary>Whether bulk execution has a full-width generated SIMD path.</summary>
-    public bool IsVectorised => _executeWide is not null;
+    public bool IsVectorised => _executeWideBatch is not null;
 
     /// <summary>Evaluates one record; generated CPU code neither allocates nor traverses the DAG.</summary>
     public void Evaluate(ReadOnlySpan<double> inputs, Span<double> outputs)
@@ -81,9 +82,16 @@ public sealed class CompiledProceduralGraph
     private void FillSequential(ReadOnlySpan<double> inputs, Span<double> outputs, int sampleCount, bool wide)
     {
         int i = 0;
-        if (wide && _executeWide is not null)
-            for (; i <= sampleCount - Vector<float>.Count; i += Vector<float>.Count)
-                _executeWide(inputs.Slice(i * InputCount), outputs.Slice(i * OutputCount));
+        if (wide && _executeWideBatch is not null)
+        {
+            int lanes = Vector<float>.Count;
+            int groups = sampleCount / lanes;
+            if (groups > 0)
+            {
+                _executeWideBatch(inputs, outputs, groups);
+                i = groups * lanes;
+            }
+        }
         for (; i < sampleCount; i++)
             _execute(inputs.Slice(i * InputCount, InputCount), outputs.Slice(i * OutputCount, OutputCount));
     }
@@ -115,7 +123,7 @@ public sealed class CompiledProceduralGraph
 
     private unsafe void FillParallel(ReadOnlySpan<double> inputs, Span<double> outputs, int sampleCount)
     {
-        int lanes = _executeWide is null ? 1 : Vector<float>.Count;
+        int lanes = _executeWideBatch is null ? 1 : Vector<float>.Count;
         int groups = sampleCount / lanes;
         if (groups <= 1)
         {
@@ -154,24 +162,54 @@ public sealed class CompiledProceduralGraph
         }
     }
 
-    private Executor CompileWide()
+    private BatchExecutor CompileWideBatch()
     {
         var inputs = Expression.Parameter(typeof(ReadOnlySpan<double>), "inputs");
         var outputs = Expression.Parameter(typeof(Span<double>), "outputs");
+        var groupCount = Expression.Parameter(typeof(int), "groupCount");
+        var g = Expression.Variable(typeof(int), "g");
+        var inBase = Expression.Variable(typeof(int), "inBase");
+        var outBase = Expression.Variable(typeof(int), "outBase");
         var locals = _nodes.Select(n => Expression.Variable(ProceduralWideRuntime.ClrType(n.Type), $"v{n.Id}")).ToArray();
-        List<Expression> body = [];
+        var breakLabel = Expression.Label("end");
+        int lanes = Vector<float>.Count;
+
+        List<Expression> iterBody =
+        [
+            Expression.IfThen(Expression.GreaterThanOrEqual(g, groupCount), Expression.Break(breakLabel)),
+        ];
+
         foreach (var node in _nodes)
         {
             Expression value = node.Operation == ProceduralOperation.Input
-                ? ProceduralWideRuntime.Read(inputs, node.InputIndex, InputCount, node.Type)
+                ? ProceduralWideRuntime.ReadAt(inputs, inBase, node.InputIndex, InputCount, node.Type)
                 : ProceduralWideRuntime.Emit(node, id => locals[id], id => _nodes[id].Type);
-            body.Add(Expression.Assign(locals[node.Id], value));
+            iterBody.Add(Expression.Assign(locals[node.Id], value));
         }
+
         for (int i = 0; i < _outputs.Length; i++)
-            body.Add(ProceduralRuntime.Call(typeof(ProceduralWideRuntime), nameof(ProceduralWideRuntime.Write),
-                outputs, Expression.Constant(i), Expression.Constant(OutputCount),
+            iterBody.Add(ProceduralRuntime.Call(typeof(ProceduralWideRuntime), nameof(ProceduralWideRuntime.WriteAt),
+                outputs, outBase, Expression.Constant(i), Expression.Constant(OutputCount),
                 ProceduralWideRuntime.ToOutput(locals[_outputs[i]], _nodes[_outputs[i]].Type)));
-        return Expression.Lambda<Executor>(Expression.Block(locals, body), inputs, outputs).Compile();
+
+        iterBody.Add(Expression.PreIncrementAssign(g));
+        if (InputCount > 0) iterBody.Add(Expression.AddAssign(inBase, Expression.Constant(lanes * InputCount)));
+        if (OutputCount > 0) iterBody.Add(Expression.AddAssign(outBase, Expression.Constant(lanes * OutputCount)));
+
+        var allLocals = new ParameterExpression[locals.Length + 3];
+        allLocals[0] = g;
+        allLocals[1] = inBase;
+        allLocals[2] = outBase;
+        Array.Copy(locals, 0, allLocals, 3, locals.Length);
+
+        var body = Expression.Block(
+            allLocals,
+            Expression.Assign(g, Expression.Constant(0)),
+            Expression.Assign(inBase, Expression.Constant(0)),
+            Expression.Assign(outBase, Expression.Constant(0)),
+            Expression.Loop(Expression.Block(iterBody), breakLabel));
+
+        return Expression.Lambda<BatchExecutor>(body, inputs, outputs, groupCount).Compile();
     }
 
     private Executor Compile()

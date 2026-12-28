@@ -1,5 +1,9 @@
 using System;
+using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using Tedd.FastNoise.Internal.Kernels;
 
 namespace Tedd.FastNoise.Internal;
@@ -39,30 +43,14 @@ internal readonly struct ResolvedLayer
 }
 
 /// <summary>
-/// The fused multi-layer fill: every layer of a stack evaluated for one set of coordinates before
-/// anything is written.
+/// The fused multi-layer fill: every layer of a stack evaluated in L1-resident row slabs (or per
+/// register vector on non-AVX2/scalar targets) so total DRAM traffic stays one write per sample
+/// while every layer inherits the specialized, unswitched, and row-cached AVX2 grid kernels.
 /// </summary>
-/// <remarks>
-/// <para>
-/// The obvious way to combine layers is to fill a buffer per layer and then walk the buffers
-/// combining them. It is also the slow way. Six layers over a 16x16x256 column means six full
-/// passes writing 256 KB each, then a seventh pass reading all of it back -- roughly 1.8 MB of
-/// traffic to produce 256 KB of output, none of which stays in cache.
-/// </para>
-/// <para>
-/// This loop instead holds the accumulator in a vector register and runs every layer against the
-/// coordinates currently in flight. Total traffic is one write per output value. The layer loop
-/// costs a predictable branch per layer per vector step, against kernels that are hundreds of
-/// operations each, so it does not register.
-/// </para>
-/// <para>
-/// This is the whole reason <see cref="NoiseStack.Compile"/> exists: it flattens the layer objects
-/// into the flat array this loop walks, with level of detail already resolved, so nothing inside
-/// the loop has to think.
-/// </para>
-/// </remarks>
 internal static class StackFill
 {
+    private const int MaxSlabFloats = 2048; // 8 KiB scratch + 8 KiB acc = 16 KiB -> fits in half of 32 KiB L1D cache
+
     /// <summary>Fills rows of a 2D region with the whole stack.</summary>
     public static void Rows2<TOps, TF, TI>(
         ResolvedLayer[] layers,
@@ -74,28 +62,45 @@ internal static class StackFill
         where TF : struct
         where TI : struct
     {
+        if (typeof(TOps) == typeof(VectorOps)
+            && Avx2.IsSupported
+            && Vector<float>.Count == 8
+            && layers.Length > 0
+            && region.Width >= 8
+            && region.Width <= MaxSlabFloats
+            && rowCount > 0)
+        {
+            Rows2L1Slabs(layers, region, destination, firstRow, rowCount);
+            return;
+        }
+
         int lanes = TOps.Count;
         int width = region.Width;
         float step = region.Step;
+        float originX = region.OriginX;
+        float originY = region.OriginY;
+        TF stepOffsets = TOps.Count > 1 ? TOps.Ramp(0f, step) : default;
+        int endRow = firstRow + rowCount;
 
-        for (int row = firstRow; row < firstRow + rowCount; row++)
+        for (int row = firstRow; row < endRow; row++)
         {
-            float worldY = region.OriginY + (row * step);
+            float worldY = originY + (row * step);
+            TF baseY = TOps.F(worldY);
             int rowStart = row * width;
             int column = 0;
 
             for (; column + lanes <= width; column += lanes)
             {
-                TF baseX = TOps.Ramp(region.OriginX + (column * step), step);
-                TF baseY = TOps.F(worldY);
+                TF baseX = TOps.Count > 1
+                    ? TOps.Add(TOps.F(originX + (column * step)), stepOffsets)
+                    : TOps.F(originX + (column * step));
 
                 TOps.Store(Evaluate2<TOps, TF, TI>(layers, baseX, baseY), destination, rowStart + column);
             }
 
-            for (; column < width; column++)
+            if (TOps.Count > 1 && column < width)
             {
-                destination[rowStart + column] = Evaluate2<ScalarOps, float, int>(
-                    layers, region.OriginX + (column * step), worldY);
+                FillStackTail2(layers, originX, worldY, step, destination, rowStart, column, width);
             }
         }
     }
@@ -111,37 +116,277 @@ internal static class StackFill
         where TF : struct
         where TI : struct
     {
+        if (typeof(TOps) == typeof(VectorOps)
+            && Avx2.IsSupported
+            && Vector<float>.Count == 8
+            && layers.Length > 0
+            && region.Width >= 8
+            && region.Width <= MaxSlabFloats
+            && rowCount > 0)
+        {
+            Rows3L1Slabs(layers, region, destination, firstRow, rowCount);
+            return;
+        }
+
         int lanes = TOps.Count;
         int width = region.Width;
         int height = region.Height;
         float step = region.Step;
+        float originX = region.OriginX;
+        float originY = region.OriginY;
+        float originZ = region.OriginZ;
+        TF stepOffsets = TOps.Count > 1 ? TOps.Ramp(0f, step) : default;
 
-        for (int row = firstRow; row < firstRow + rowCount; row++)
+        int z = Math.DivRem(firstRow, height, out int y);
+        float worldZ = originZ + (z * step);
+        TF baseZ = TOps.F(worldZ);
+        int endRow = firstRow + rowCount;
+
+        for (int row = firstRow; row < endRow; row++)
         {
-            int y = row % height;
-            int z = row / height;
-
-            float worldY = region.OriginY + (y * step);
-            float worldZ = region.OriginZ + (z * step);
+            float worldY = originY + (y * step);
+            TF baseY = TOps.F(worldY);
             int rowStart = row * width;
             int column = 0;
 
             for (; column + lanes <= width; column += lanes)
             {
-                TF baseX = TOps.Ramp(region.OriginX + (column * step), step);
-                TF baseY = TOps.F(worldY);
-                TF baseZ = TOps.F(worldZ);
+                TF baseX = TOps.Count > 1
+                    ? TOps.Add(TOps.F(originX + (column * step)), stepOffsets)
+                    : TOps.F(originX + (column * step));
 
-                TOps.Store(
-                    Evaluate3<TOps, TF, TI>(layers, baseX, baseY, baseZ),
-                    destination, rowStart + column);
+                TOps.Store(Evaluate3<TOps, TF, TI>(layers, baseX, baseY, baseZ), destination, rowStart + column);
             }
 
-            for (; column < width; column++)
+            if (TOps.Count > 1 && column < width)
             {
-                destination[rowStart + column] = Evaluate3<ScalarOps, float, int>(
-                    layers, region.OriginX + (column * step), worldY, worldZ);
+                FillStackTail3(layers, originX, worldY, worldZ, step, destination, rowStart, column, width);
             }
+
+            if (++y == height)
+            {
+                y = 0;
+                z++;
+                worldZ = originZ + (z * step);
+                baseZ = TOps.F(worldZ);
+            }
+        }
+    }
+
+    [SkipLocalsInit]
+    private static void Rows2L1Slabs(
+        ResolvedLayer[] layers, in GridRegion2D region, Span<float> destination, int firstRow, int rowCount)
+    {
+        int width = region.Width;
+        int slabRowCap = Math.Max(1, MaxSlabFloats / width);
+        Span<float> scratch = stackalloc float[MaxSlabFloats];
+        int endRow = firstRow + rowCount;
+
+        for (int slabRow = firstRow; slabRow < endRow; slabRow += slabRowCap)
+        {
+            int slabRows = Math.Min(slabRowCap, endRow - slabRow);
+            int slabCount = slabRows * width;
+            Span<float> accSlice = destination.Slice(slabRow * width, slabCount);
+            Span<float> layerScratch = scratch.Slice(0, slabCount);
+
+            ref readonly ResolvedLayer layer0 = ref layers[0];
+            GridFill.Rows2<VectorOps, Vector<float>, Vector<int>>(
+                layer0.Kernel, layer0.Fractal, layer0.Seed, layer0.Frequency, region,
+                layer0.Octaves, layer0.LastOctaveFade, destination, slabRow, slabRows, destRowBase: 0);
+            ScaleOffsetInPlace(accSlice, layer0.Amplitude, layer0.Offset);
+
+            for (int index = 1; index < layers.Length; index++)
+            {
+                ref readonly ResolvedLayer layer = ref layers[index];
+                GridFill.Rows2<VectorOps, Vector<float>, Vector<int>>(
+                    layer.Kernel, layer.Fractal, layer.Seed, layer.Frequency, region,
+                    layer.Octaves, layer.LastOctaveFade, layerScratch, slabRow, slabRows, destRowBase: slabRow);
+                BlendInPlace(accSlice, layerScratch, layer.Blend, layer.Amplitude, layer.Offset, layer.BlendFactor);
+            }
+        }
+    }
+
+    [SkipLocalsInit]
+    private static void Rows3L1Slabs(
+        ResolvedLayer[] layers, in GridRegion3D region, Span<float> destination, int firstRow, int rowCount)
+    {
+        int width = region.Width;
+        int slabRowCap = Math.Max(1, MaxSlabFloats / width);
+        Span<float> scratch = stackalloc float[MaxSlabFloats];
+        int endRow = firstRow + rowCount;
+
+        for (int slabRow = firstRow; slabRow < endRow; slabRow += slabRowCap)
+        {
+            int slabRows = Math.Min(slabRowCap, endRow - slabRow);
+            int slabCount = slabRows * width;
+            Span<float> accSlice = destination.Slice(slabRow * width, slabCount);
+            Span<float> layerScratch = scratch.Slice(0, slabCount);
+
+            ref readonly ResolvedLayer layer0 = ref layers[0];
+            GridFill.Rows3<VectorOps, Vector<float>, Vector<int>>(
+                layer0.Kernel, layer0.Fractal, layer0.Seed, layer0.Frequency, region,
+                layer0.Octaves, layer0.LastOctaveFade, destination, slabRow, slabRows, destRowBase: 0);
+            ScaleOffsetInPlace(accSlice, layer0.Amplitude, layer0.Offset);
+
+            for (int index = 1; index < layers.Length; index++)
+            {
+                ref readonly ResolvedLayer layer = ref layers[index];
+                GridFill.Rows3<VectorOps, Vector<float>, Vector<int>>(
+                    layer.Kernel, layer.Fractal, layer.Seed, layer.Frequency, region,
+                    layer.Octaves, layer.LastOctaveFade, layerScratch, slabRow, slabRows, destRowBase: slabRow);
+                BlendInPlace(accSlice, layerScratch, layer.Blend, layer.Amplitude, layer.Offset, layer.BlendFactor);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ScaleOffsetInPlace(Span<float> acc, float amplitude, float offset)
+    {
+        ref float r = ref MemoryMarshal.GetReference(acc);
+        int len = acc.Length;
+        Vector256<float> vAmp = Vector256.Create(amplitude);
+        Vector256<float> vOff = Vector256.Create(offset);
+        nuint i = 0;
+        nuint vecEnd = (nuint)(len & ~7);
+
+        for (; i < vecEnd; i += 8)
+        {
+            Vector256<float> v = Vector256.LoadUnsafe(ref r, i);
+            Avx.Add(Avx.Multiply(v, vAmp), vOff).StoreUnsafe(ref r, i);
+        }
+
+        for (; i < (nuint)len; i++)
+        {
+            Unsafe.Add(ref r, i) = (Unsafe.Add(ref r, i) * amplitude) + offset;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void BlendInPlace(
+        Span<float> acc, ReadOnlySpan<float> src, LayerBlend blend, float amplitude, float offset, float factor)
+    {
+        ref float aRef = ref MemoryMarshal.GetReference(acc);
+        ref float sRef = ref MemoryMarshal.GetReference(src);
+        int len = acc.Length;
+        Vector256<float> vAmp = Vector256.Create(amplitude);
+        Vector256<float> vOff = Vector256.Create(offset);
+        nuint i = 0;
+        nuint vecEnd = (nuint)(len & ~7);
+
+        switch (blend)
+        {
+            case LayerBlend.Add:
+                for (; i < vecEnd; i += 8)
+                {
+                    Vector256<float> val = Avx.Add(Avx.Multiply(Vector256.LoadUnsafe(ref sRef, i), vAmp), vOff);
+                    Avx.Add(Vector256.LoadUnsafe(ref aRef, i), val).StoreUnsafe(ref aRef, i);
+                }
+                for (; i < (nuint)len; i++)
+                    Unsafe.Add(ref aRef, i) += (Unsafe.Add(ref sRef, i) * amplitude) + offset;
+                break;
+
+            case LayerBlend.Subtract:
+                for (; i < vecEnd; i += 8)
+                {
+                    Vector256<float> val = Avx.Add(Avx.Multiply(Vector256.LoadUnsafe(ref sRef, i), vAmp), vOff);
+                    Avx.Subtract(Vector256.LoadUnsafe(ref aRef, i), val).StoreUnsafe(ref aRef, i);
+                }
+                for (; i < (nuint)len; i++)
+                    Unsafe.Add(ref aRef, i) -= (Unsafe.Add(ref sRef, i) * amplitude) + offset;
+                break;
+
+            case LayerBlend.Multiply:
+                for (; i < vecEnd; i += 8)
+                {
+                    Vector256<float> val = Avx.Add(Avx.Multiply(Vector256.LoadUnsafe(ref sRef, i), vAmp), vOff);
+                    Avx.Multiply(Vector256.LoadUnsafe(ref aRef, i), val).StoreUnsafe(ref aRef, i);
+                }
+                for (; i < (nuint)len; i++)
+                    Unsafe.Add(ref aRef, i) *= (Unsafe.Add(ref sRef, i) * amplitude) + offset;
+                break;
+
+            case LayerBlend.Min:
+                for (; i < vecEnd; i += 8)
+                {
+                    Vector256<float> val = Avx.Add(Avx.Multiply(Vector256.LoadUnsafe(ref sRef, i), vAmp), vOff);
+                    Vector<float> a = Vector256.LoadUnsafe(ref aRef, i).AsVector();
+                    Vector.Min(a, val.AsVector()).AsVector256().StoreUnsafe(ref aRef, i);
+                }
+                for (; i < (nuint)len; i++)
+                    Unsafe.Add(ref aRef, i) = MathF.Min(Unsafe.Add(ref aRef, i), (Unsafe.Add(ref sRef, i) * amplitude) + offset);
+                break;
+
+            case LayerBlend.Max:
+                for (; i < vecEnd; i += 8)
+                {
+                    Vector256<float> val = Avx.Add(Avx.Multiply(Vector256.LoadUnsafe(ref sRef, i), vAmp), vOff);
+                    Vector<float> a = Vector256.LoadUnsafe(ref aRef, i).AsVector();
+                    Vector.Max(a, val.AsVector()).AsVector256().StoreUnsafe(ref aRef, i);
+                }
+                for (; i < (nuint)len; i++)
+                    Unsafe.Add(ref aRef, i) = MathF.Max(Unsafe.Add(ref aRef, i), (Unsafe.Add(ref sRef, i) * amplitude) + offset);
+                break;
+
+            case LayerBlend.Replace:
+                for (; i < vecEnd; i += 8)
+                {
+                    Avx.Add(Avx.Multiply(Vector256.LoadUnsafe(ref sRef, i), vAmp), vOff).StoreUnsafe(ref aRef, i);
+                }
+                for (; i < (nuint)len; i++)
+                    Unsafe.Add(ref aRef, i) = (Unsafe.Add(ref sRef, i) * amplitude) + offset;
+                break;
+
+            case LayerBlend.Lerp:
+            {
+                Vector256<float> vFac = Vector256.Create(factor);
+                for (; i < vecEnd; i += 8)
+                {
+                    Vector256<float> a = Vector256.LoadUnsafe(ref aRef, i);
+                    Vector256<float> val = Avx.Add(Avx.Multiply(Vector256.LoadUnsafe(ref sRef, i), vAmp), vOff);
+                    Avx.Add(a, Avx.Multiply(vFac, Avx.Subtract(val, a))).StoreUnsafe(ref aRef, i);
+                }
+                for (; i < (nuint)len; i++)
+                {
+                    float a = Unsafe.Add(ref aRef, i);
+                    float val = (Unsafe.Add(ref sRef, i) * amplitude) + offset;
+                    Unsafe.Add(ref aRef, i) = a + (factor * (val - a));
+                }
+                break;
+            }
+
+            default:
+                for (; i < vecEnd; i += 8)
+                {
+                    Vector256<float> val = Avx.Add(Avx.Multiply(Vector256.LoadUnsafe(ref sRef, i), vAmp), vOff);
+                    Avx.Add(Vector256.LoadUnsafe(ref aRef, i), val).StoreUnsafe(ref aRef, i);
+                }
+                for (; i < (nuint)len; i++)
+                    Unsafe.Add(ref aRef, i) += (Unsafe.Add(ref sRef, i) * amplitude) + offset;
+                break;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FillStackTail2(
+        ResolvedLayer[] layers, float originX, float worldY, float step,
+        Span<float> destination, int rowStart, int column, int width)
+    {
+        for (; column < width; column++)
+        {
+            destination[rowStart + column] = Evaluate2<ScalarOps, float, int>(
+                layers, originX + (column * step), worldY);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FillStackTail3(
+        ResolvedLayer[] layers, float originX, float worldY, float worldZ, float step,
+        Span<float> destination, int rowStart, int column, int width)
+    {
+        for (; column < width; column++)
+        {
+            destination[rowStart + column] = Evaluate3<ScalarOps, float, int>(
+                layers, originX + (column * step), worldY, worldZ);
         }
     }
 

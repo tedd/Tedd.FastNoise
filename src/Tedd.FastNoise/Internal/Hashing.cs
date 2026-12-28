@@ -122,7 +122,7 @@ internal static class Hashing
     /// of <see cref="Tables.Gradients2D"/> (zero memory traffic, bit-identical for all 128 pairs).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<float> GradCoord2Avx2(Vector256<int> hash, Vector256<float> xd, Vector256<float> yd)
+    internal static Vector256<float> GradCoord2Avx2(Vector256<int> hash, Vector256<float> xd, Vector256<float> yd)
     {
         // Pair index p = (hash >> 1) & 127 in [0..127].
         Vector256<int> p = Avx2.ShiftRightLogical(hash, 1) & Vector256.Create(127);
@@ -206,7 +206,7 @@ internal static class Hashing
     /// <c>(xTerm + yTerm) + zTerm</c> across all IEEE-754 float32 values including -0, Inf, qNaN, sNaN).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<float> GradCoord3Avx2(
+    internal static Vector256<float> GradCoord3Avx2(
         Vector256<int> hash, Vector256<float> xd, Vector256<float> yd, Vector256<float> zd)
     {
         Vector256<int> idx = Avx2.ShiftRightLogical(hash, 2);

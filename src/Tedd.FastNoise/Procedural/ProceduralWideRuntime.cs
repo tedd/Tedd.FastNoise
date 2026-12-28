@@ -4,6 +4,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace Tedd.FastNoise.Procedural;
 
@@ -35,6 +39,8 @@ internal static class ProceduralWideRuntime
     };
     internal static Expression Read(ParameterExpression inputs, int index, int stride, ProceduralType type)
         => Call("Read" + type, inputs, Expression.Constant(index), Expression.Constant(stride));
+    internal static Expression ReadAt(ParameterExpression inputs, ParameterExpression baseOffset, int index, int stride, ProceduralType type)
+        => Call("Read" + type + "At", inputs, baseOffset, Expression.Constant(index), Expression.Constant(stride));
     internal static Expression ToOutput(Expression value, ProceduralType type)
         => type == ProceduralType.Bool ? Call(nameof(BoolToDouble), value)
             : type == ProceduralType.Float64 ? value : Call(nameof(ToDouble), value);
@@ -78,10 +84,13 @@ internal static class ProceduralWideRuntime
             case ProceduralOperation.ShiftLeft: return Call(nameof(ShiftLeft), a, b());
             case ProceduralOperation.ShiftRight: return Call(nameof(ShiftRight), a, b());
             case ProceduralOperation.Lookup:
-                var lookup = Call(nameof(Lookup), Expression.Constant(node.Table, typeof(IReadOnlyList<double>)), a);
+            {
+                double[] tableArray = node.Table is double[] arr ? arr : [.. node.Table!];
+                var lookup = Call(nameof(LookupArray), Expression.Constant(tableArray, typeof(double[])), a);
                 return node.Type == ProceduralType.Float64 ? lookup
                     : node.Type == ProceduralType.Bool ? Expression.Not(Call(nameof(Equal), lookup, Constant(0, ProceduralType.Float64)))
                     : Call("To" + node.Type, lookup);
+            }
             case ProceduralOperation.Noise2D:
                 return Expression.Call(Expression.Constant(new ProceduralNoise(node.NoiseRequest!.Value)),
                     ProceduralRuntime.Method(typeof(ProceduralNoise), nameof(ProceduralNoise.Sample2Wide), typeof(Vector<float>), typeof(Vector<float>)), a, b());
@@ -94,20 +103,66 @@ internal static class ProceduralWideRuntime
         }
     }
 
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static DoublePair ReadFloat64(ReadOnlySpan<double> inputs, int index, int stride)
+        => ReadFloat64At(inputs, 0, index, stride);
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static DoublePair ReadFloat64At(ReadOnlySpan<double> inputs, int baseOffset, int index, int stride)
     {
+        ref double r = ref Unsafe.Add(ref MemoryMarshal.GetReference(inputs), (nint)(uint)(baseOffset + index));
+        if (Vector<float>.Count == 8)
+        {
+            nint s = stride;
+            nint s2 = s + s;
+            nint s3 = s2 + s;
+            Vector256<double> lo = Vector256.Create(r, Unsafe.Add(ref r, s), Unsafe.Add(ref r, s2), Unsafe.Add(ref r, s3));
+            ref double r4 = ref Unsafe.Add(ref r, s2 + s2);
+            Vector256<double> hi = Vector256.Create(r4, Unsafe.Add(ref r4, s), Unsafe.Add(ref r4, s2), Unsafe.Add(ref r4, s3));
+            return new(lo.AsVector(), hi.AsVector());
+        }
+
         Span<double> lanes = stackalloc double[Vector<float>.Count];
-        for (int i = 0; i < lanes.Length; i++) lanes[i] = inputs[index + i * stride];
+        for (int i = 0; i < lanes.Length; i++) lanes[i] = Unsafe.Add(ref r, (nint)(uint)(i * stride));
         return new(new(lanes), new(lanes[Vector<double>.Count..]));
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Write(Span<double> outputs, int index, int stride, DoublePair value)
+        => WriteAt(outputs, 0, index, stride, value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void WriteAt(Span<double> outputs, int baseOffset, int index, int stride, DoublePair value)
     {
+        ref double r = ref Unsafe.Add(ref MemoryMarshal.GetReference(outputs), (nint)(uint)(baseOffset + index));
+        if (Vector<float>.Count == 8)
+        {
+            Vector256<double> lo = value.Low.AsVector256();
+            Vector256<double> hi = value.High.AsVector256();
+            nint s = stride;
+            nint s2 = s + s;
+            nint s3 = s2 + s;
+            r = lo.GetElement(0);
+            Unsafe.Add(ref r, s) = lo.GetElement(1);
+            Unsafe.Add(ref r, s2) = lo.GetElement(2);
+            Unsafe.Add(ref r, s3) = lo.GetElement(3);
+            ref double r4 = ref Unsafe.Add(ref r, s2 + s2);
+            r4 = hi.GetElement(0);
+            Unsafe.Add(ref r4, s) = hi.GetElement(1);
+            Unsafe.Add(ref r4, s2) = hi.GetElement(2);
+            Unsafe.Add(ref r4, s3) = hi.GetElement(3);
+            return;
+        }
+
         for (int i = 0; i < Vector<double>.Count; i++)
         {
-            outputs[index + i * stride] = value.Low[i];
-            outputs[index + (i + Vector<double>.Count) * stride] = value.High[i];
+            Unsafe.Add(ref r, (nint)(uint)(i * stride)) = value.Low[i];
+            Unsafe.Add(ref r, (nint)(uint)((i + Vector<double>.Count) * stride)) = value.High[i];
         }
     }
+
     public static Vector<float> ToFloat32(DoublePair value) => Vector.Narrow(value.Low, value.High);
     public static Vector<float> ToFloat32(Vector<int> value) => Vector.ConvertToSingle(value);
     public static Vector<float> ToFloat32(Vector<uint> value) => Vector.ConvertToSingle(value);
@@ -122,20 +177,55 @@ internal static class ProceduralWideRuntime
     public static Vector<uint> ToUInt32(Vector<int> value) => Vector.AsVectorUInt32(value);
     public static Vector<int> ToInt32(Vector<float> value) => ToInt32(ToDouble(value));
     public static Vector<uint> ToUInt32(Vector<float> value) => ToUInt32(ToDouble(value));
+
+    [SkipLocalsInit]
     public static Vector<int> ToInt32(DoublePair value)
     {
+        if (Vector<int>.Count == 8)
+        {
+            Vector256<double> lo = value.Low.AsVector256();
+            Vector256<double> hi = value.High.AsVector256();
+            return Vector256.Create(
+                ProceduralRuntime.ToInt32(lo.GetElement(0)),
+                ProceduralRuntime.ToInt32(lo.GetElement(1)),
+                ProceduralRuntime.ToInt32(lo.GetElement(2)),
+                ProceduralRuntime.ToInt32(lo.GetElement(3)),
+                ProceduralRuntime.ToInt32(hi.GetElement(0)),
+                ProceduralRuntime.ToInt32(hi.GetElement(1)),
+                ProceduralRuntime.ToInt32(hi.GetElement(2)),
+                ProceduralRuntime.ToInt32(hi.GetElement(3))).AsVector();
+        }
+
         Span<int> lanes = stackalloc int[Vector<int>.Count];
         for (int i = 0; i < Vector<double>.Count; i++)
         { lanes[i] = ProceduralRuntime.ToInt32(value.Low[i]); lanes[i + Vector<double>.Count] = ProceduralRuntime.ToInt32(value.High[i]); }
         return new(lanes);
     }
+
+    [SkipLocalsInit]
     public static Vector<uint> ToUInt32(DoublePair value)
     {
+        if (Vector<uint>.Count == 8)
+        {
+            Vector256<double> lo = value.Low.AsVector256();
+            Vector256<double> hi = value.High.AsVector256();
+            return Vector256.Create(
+                ProceduralRuntime.ToUInt32(lo.GetElement(0)),
+                ProceduralRuntime.ToUInt32(lo.GetElement(1)),
+                ProceduralRuntime.ToUInt32(lo.GetElement(2)),
+                ProceduralRuntime.ToUInt32(lo.GetElement(3)),
+                ProceduralRuntime.ToUInt32(hi.GetElement(0)),
+                ProceduralRuntime.ToUInt32(hi.GetElement(1)),
+                ProceduralRuntime.ToUInt32(hi.GetElement(2)),
+                ProceduralRuntime.ToUInt32(hi.GetElement(3))).AsVector();
+        }
+
         Span<uint> lanes = stackalloc uint[Vector<uint>.Count];
         for (int i = 0; i < Vector<double>.Count; i++)
         { lanes[i] = ProceduralRuntime.ToUInt32(value.Low[i]); lanes[i + Vector<double>.Count] = ProceduralRuntime.ToUInt32(value.High[i]); }
         return new(lanes);
     }
+
     public static DoublePair Select(Vector<int> mask, DoublePair yes, DoublePair no)
     {
         Vector.Widen(mask, out var low, out var high);
@@ -187,36 +277,153 @@ internal static class ProceduralWideRuntime
         value ^= value >> 16; value *= new Vector<uint>(0x7feb352d);
         value ^= value >> 15; value *= new Vector<uint>(0x846ca68b); return value ^ (value >> 16);
     }
+
+    [SkipLocalsInit]
     public static DoublePair Lookup(IReadOnlyList<double> table, Vector<int> index)
     {
         Span<double> lanes = stackalloc double[Vector<int>.Count];
-        for (int i = 0; i < lanes.Length; i++) lanes[i] = table[Math.Clamp(index[i], 0, table.Count - 1)];
+        int last = table.Count - 1;
+        for (int i = 0; i < lanes.Length; i++) lanes[i] = table[Math.Clamp(index[i], 0, last)];
         return new(new(lanes), new(lanes[Vector<double>.Count..]));
     }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static DoublePair LookupArray(double[] table, Vector<int> index)
+    {
+        ref double tRef = ref MemoryMarshal.GetArrayDataReference(table);
+        int last = table.Length - 1;
+        if (Vector<int>.Count == 8)
+        {
+            Vector256<int> idx = Vector256.Max(Vector256<int>.Zero, Vector256.Min(index.AsVector256(), Vector256.Create(last)));
+            Vector256<double> lo = Vector256.Create(
+                Unsafe.Add(ref tRef, (nint)(uint)idx.GetElement(0)),
+                Unsafe.Add(ref tRef, (nint)(uint)idx.GetElement(1)),
+                Unsafe.Add(ref tRef, (nint)(uint)idx.GetElement(2)),
+                Unsafe.Add(ref tRef, (nint)(uint)idx.GetElement(3)));
+            Vector256<double> hi = Vector256.Create(
+                Unsafe.Add(ref tRef, (nint)(uint)idx.GetElement(4)),
+                Unsafe.Add(ref tRef, (nint)(uint)idx.GetElement(5)),
+                Unsafe.Add(ref tRef, (nint)(uint)idx.GetElement(6)),
+                Unsafe.Add(ref tRef, (nint)(uint)idx.GetElement(7)));
+            return new(lo.AsVector(), hi.AsVector());
+        }
+
+        Span<double> lanes = stackalloc double[Vector<int>.Count];
+        for (int i = 0; i < lanes.Length; i++) lanes[i] = Unsafe.Add(ref tRef, (nint)(uint)Math.Clamp(index[i], 0, last));
+        return new(new(lanes), new(lanes[Vector<double>.Count..]));
+    }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<float> ReadFloat32(ReadOnlySpan<double> inputs, int index, int stride)
+        => ReadFloat32At(inputs, 0, index, stride);
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector<float> ReadFloat32At(ReadOnlySpan<double> inputs, int baseOffset, int index, int stride)
     {
+        ref double r = ref Unsafe.Add(ref MemoryMarshal.GetReference(inputs), (nint)(uint)(baseOffset + index));
+        if (Vector<float>.Count == 8)
+        {
+            nint s = stride;
+            nint s2 = s + s;
+            nint s3 = s2 + s;
+            ref double r4 = ref Unsafe.Add(ref r, s2 + s2);
+            return Vector256.Create(
+                (float)r, (float)Unsafe.Add(ref r, s), (float)Unsafe.Add(ref r, s2), (float)Unsafe.Add(ref r, s3),
+                (float)r4, (float)Unsafe.Add(ref r4, s), (float)Unsafe.Add(ref r4, s2), (float)Unsafe.Add(ref r4, s3)).AsVector();
+        }
+
         Span<float> lanes = stackalloc float[Vector<float>.Count];
-        for (int i = 0; i < lanes.Length; i++) lanes[i] = (float)inputs[index + i * stride];
+        for (int i = 0; i < lanes.Length; i++) lanes[i] = (float)Unsafe.Add(ref r, (nint)(uint)(i * stride));
         return new(lanes);
     }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<int> ReadInt32(ReadOnlySpan<double> inputs, int index, int stride)
+        => ReadInt32At(inputs, 0, index, stride);
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector<int> ReadInt32At(ReadOnlySpan<double> inputs, int baseOffset, int index, int stride)
     {
+        ref double r = ref Unsafe.Add(ref MemoryMarshal.GetReference(inputs), (nint)(uint)(baseOffset + index));
+        if (Vector<int>.Count == 8)
+        {
+            nint s = stride;
+            nint s2 = s + s;
+            nint s3 = s2 + s;
+            ref double r4 = ref Unsafe.Add(ref r, s2 + s2);
+            return Vector256.Create(
+                ProceduralRuntime.ToInt32(r), ProceduralRuntime.ToInt32(Unsafe.Add(ref r, s)),
+                ProceduralRuntime.ToInt32(Unsafe.Add(ref r, s2)), ProceduralRuntime.ToInt32(Unsafe.Add(ref r, s3)),
+                ProceduralRuntime.ToInt32(r4), ProceduralRuntime.ToInt32(Unsafe.Add(ref r4, s)),
+                ProceduralRuntime.ToInt32(Unsafe.Add(ref r4, s2)), ProceduralRuntime.ToInt32(Unsafe.Add(ref r4, s3))).AsVector();
+        }
+
         Span<int> lanes = stackalloc int[Vector<int>.Count];
-        for (int i = 0; i < lanes.Length; i++) lanes[i] = ProceduralRuntime.ToInt32(inputs[index + i * stride]);
+        for (int i = 0; i < lanes.Length; i++) lanes[i] = ProceduralRuntime.ToInt32(Unsafe.Add(ref r, (nint)(uint)(i * stride)));
         return new(lanes);
     }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<uint> ReadUInt32(ReadOnlySpan<double> inputs, int index, int stride)
+        => ReadUInt32At(inputs, 0, index, stride);
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector<uint> ReadUInt32At(ReadOnlySpan<double> inputs, int baseOffset, int index, int stride)
     {
+        ref double r = ref Unsafe.Add(ref MemoryMarshal.GetReference(inputs), (nint)(uint)(baseOffset + index));
+        if (Vector<uint>.Count == 8)
+        {
+            nint s = stride;
+            nint s2 = s + s;
+            nint s3 = s2 + s;
+            ref double r4 = ref Unsafe.Add(ref r, s2 + s2);
+            return Vector256.Create(
+                ProceduralRuntime.ToUInt32(r), ProceduralRuntime.ToUInt32(Unsafe.Add(ref r, s)),
+                ProceduralRuntime.ToUInt32(Unsafe.Add(ref r, s2)), ProceduralRuntime.ToUInt32(Unsafe.Add(ref r, s3)),
+                ProceduralRuntime.ToUInt32(r4), ProceduralRuntime.ToUInt32(Unsafe.Add(ref r4, s)),
+                ProceduralRuntime.ToUInt32(Unsafe.Add(ref r4, s2)), ProceduralRuntime.ToUInt32(Unsafe.Add(ref r4, s3))).AsVector();
+        }
+
         Span<uint> lanes = stackalloc uint[Vector<uint>.Count];
-        for (int i = 0; i < lanes.Length; i++) lanes[i] = ProceduralRuntime.ToUInt32(inputs[index + i * stride]);
+        for (int i = 0; i < lanes.Length; i++) lanes[i] = ProceduralRuntime.ToUInt32(Unsafe.Add(ref r, (nint)(uint)(i * stride)));
         return new(lanes);
     }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<int> ReadBool(ReadOnlySpan<double> inputs, int index, int stride)
+        => ReadBoolAt(inputs, 0, index, stride);
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector<int> ReadBoolAt(ReadOnlySpan<double> inputs, int baseOffset, int index, int stride)
     {
+        ref double r = ref Unsafe.Add(ref MemoryMarshal.GetReference(inputs), (nint)(uint)(baseOffset + index));
+        if (Vector<int>.Count == 8)
+        {
+            nint s = stride;
+            nint s2 = s + s;
+            nint s3 = s2 + s;
+            ref double r4 = ref Unsafe.Add(ref r, s2 + s2);
+            return Vector256.Create(
+                r != 0 ? -1 : 0, Unsafe.Add(ref r, s) != 0 ? -1 : 0,
+                Unsafe.Add(ref r, s2) != 0 ? -1 : 0, Unsafe.Add(ref r, s3) != 0 ? -1 : 0,
+                r4 != 0 ? -1 : 0, Unsafe.Add(ref r4, s) != 0 ? -1 : 0,
+                Unsafe.Add(ref r4, s2) != 0 ? -1 : 0, Unsafe.Add(ref r4, s3) != 0 ? -1 : 0).AsVector();
+        }
+
         Span<int> lanes = stackalloc int[Vector<int>.Count];
-        for (int i = 0; i < lanes.Length; i++) lanes[i] = (inputs[index + i * stride] != 0 ? -1 : 0);
+        for (int i = 0; i < lanes.Length; i++) lanes[i] = Unsafe.Add(ref r, (nint)(uint)(i * stride)) != 0 ? -1 : 0;
         return new(lanes);
     }
+
     public static Vector<int> LessThan(Vector<float> a, Vector<float> b) => Vector.LessThan(a, b);
     public static Vector<int> LessThan(Vector<int> a, Vector<int> b) => Vector.LessThan(a, b);
     public static Vector<int> LessThan(Vector<uint> a, Vector<uint> b) => Vector.AsVectorInt32(Vector.LessThan(a, b));
@@ -233,36 +440,68 @@ internal static class ProceduralWideRuntime
     public static Vector<uint> Min(Vector<uint> a, Vector<uint> b) => Vector.Min(a, b);
     public static Vector<int> Max(Vector<int> a, Vector<int> b) => Vector.Max(a, b);
     public static Vector<uint> Max(Vector<uint> a, Vector<uint> b) => Vector.Max(a, b);
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<int> ShiftLeft(Vector<int> value, Vector<int> count)
     {
+        if (Avx2.IsSupported && Vector<int>.Count == 8)
+        {
+            return Avx2.ShiftLeftLogicalVariable(value.AsVector256(), (count.AsVector256() & Vector256.Create(31)).AsUInt32()).AsVector();
+        }
         Span<int> lanes = stackalloc int[Vector<int>.Count];
         for (int i = 0; i < lanes.Length; i++) lanes[i] = value[i] << (count[i] & 31);
         return new(lanes);
     }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<uint> ShiftLeft(Vector<uint> value, Vector<int> count)
     {
+        if (Avx2.IsSupported && Vector<uint>.Count == 8)
+        {
+            return Avx2.ShiftLeftLogicalVariable(value.AsVector256(), (count.AsVector256() & Vector256.Create(31)).AsUInt32()).AsVector();
+        }
         Span<uint> lanes = stackalloc uint[Vector<uint>.Count];
         for (int i = 0; i < lanes.Length; i++) lanes[i] = value[i] << (count[i] & 31);
         return new(lanes);
     }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<int> ShiftRight(Vector<int> value, Vector<int> count)
     {
+        if (Avx2.IsSupported && Vector<int>.Count == 8)
+        {
+            return Avx2.ShiftRightArithmeticVariable(value.AsVector256(), (count.AsVector256() & Vector256.Create(31)).AsUInt32()).AsVector();
+        }
         Span<int> lanes = stackalloc int[Vector<int>.Count];
         for (int i = 0; i < lanes.Length; i++) lanes[i] = value[i] >> (count[i] & 31);
         return new(lanes);
     }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<uint> ShiftRight(Vector<uint> value, Vector<int> count)
     {
+        if (Avx2.IsSupported && Vector<uint>.Count == 8)
+        {
+            return Avx2.ShiftRightLogicalVariable(value.AsVector256(), (count.AsVector256() & Vector256.Create(31)).AsUInt32()).AsVector();
+        }
         Span<uint> lanes = stackalloc uint[Vector<uint>.Count];
         for (int i = 0; i < lanes.Length; i++) lanes[i] = value[i] >> (count[i] & 31);
         return new(lanes);
     }
+
+    [SkipLocalsInit]
     public static Vector<float> Pow(Vector<float> value, Vector<float> exponent)
     {
         Span<float> lanes = stackalloc float[Vector<float>.Count];
         for (int i = 0; i < lanes.Length; i++) lanes[i] = MathF.Pow(value[i], exponent[i]);
         return new(lanes);
     }
+
+    [SkipLocalsInit]
     public static DoublePair Pow(DoublePair value, DoublePair exponent)
     {
         Span<double> lanes = stackalloc double[Vector<float>.Count];

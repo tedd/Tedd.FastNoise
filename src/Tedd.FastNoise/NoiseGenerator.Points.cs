@@ -33,6 +33,12 @@ public sealed partial class NoiseGenerator
         if (_noiseType == NoiseType.OpenSimplex2S)
         {
             FastNoiseLiteCore core = Core();
+            if (UseWidePoints(backend) && Avx2.IsSupported && Vector<float>.Count == 8
+                && _fractalType is FractalType.None or FractalType.FBm or FractalType.Ridged or FractalType.PingPong)
+            {
+                PointFill.OpenSimplex2SPoints2(core, BuildFractalConfig(), _seed, _frequency, _octaves, x, y, destination.Slice(0, x.Length));
+                return;
+            }
 
             for (int i = 0; i < x.Length; i++)
             {
@@ -89,6 +95,12 @@ public sealed partial class NoiseGenerator
         if (_noiseType == NoiseType.OpenSimplex2S)
         {
             FastNoiseLiteCore core = Core();
+            if (UseWidePoints(backend) && Avx2.IsSupported && Vector<float>.Count == 8
+                && _fractalType is FractalType.None or FractalType.FBm or FractalType.Ridged or FractalType.PingPong)
+            {
+                PointFill.OpenSimplex2SPoints3(core, BuildKernelConfig(), BuildFractalConfig(), _seed, _frequency, _octaves, x, y, z, destination.Slice(0, x.Length));
+                return;
+            }
 
             for (int i = 0; i < x.Length; i++)
             {

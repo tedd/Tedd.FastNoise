@@ -134,13 +134,14 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase = 0)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
     {
         if (typeof(TOps) == typeof(VectorOps)
-            && GridFillRowCache.TryRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount))
+            && GridFillRowCache.TryRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase))
         {
             return;
         }
@@ -149,28 +150,28 @@ internal static class GridFill
         {
             case NoiseType.OpenSimplex2:
                 Rows2Dispatch<TOps, TF, TI, OpenSimplex2Policy2D<TOps, TF, TI>, OpenSimplex2Transform2D<TOps, TF, TI>>(
-                    default, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    default, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case NoiseType.Perlin:
                 Rows2Dispatch<TOps, TF, TI, PerlinPolicy2D<TOps, TF, TI>, IdentityTransform2D<TOps, TF, TI>>(
-                    default, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    default, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case NoiseType.Value:
                 Rows2Dispatch<TOps, TF, TI, ValuePolicy2D<TOps, TF, TI>, IdentityTransform2D<TOps, TF, TI>>(
-                    default, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    default, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case NoiseType.ValueCubic:
                 Rows2Dispatch<TOps, TF, TI, ValueCubicPolicy2D<TOps, TF, TI>, IdentityTransform2D<TOps, TF, TI>>(
-                    default, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    default, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case NoiseType.Cellular:
                 Rows2Dispatch<TOps, TF, TI, CellularPolicy2D<TOps, TF, TI>, IdentityTransform2D<TOps, TF, TI>>(
                     new(kernel.CellularDistance, kernel.CellularReturn, kernel.CellularJitter),
-                    default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
         }
     }
@@ -187,7 +188,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -197,7 +199,7 @@ internal static class GridFill
         if (fractal.Type == FractalType.None || octaves <= 1)
         {
             Rows2Single<TOps, TF, TI, TKernel, TTransform>(
-                kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
             return;
         }
 
@@ -205,17 +207,17 @@ internal static class GridFill
         {
             case FractalType.Ridged:
                 Rows2Ridged<TOps, TF, TI, TKernel, TTransform>(
-                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case FractalType.PingPong:
                 Rows2PingPong<TOps, TF, TI, TKernel, TTransform>(
-                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             default:
                 Rows2FBm<TOps, TF, TI, TKernel, TTransform>(
-                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
         }
     }
@@ -232,7 +234,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -256,7 +259,7 @@ internal static class GridFill
         {
             float worldY = originY + (row * step);
             TF rowY = TOps.F(worldY * frequency);
-            int rowStart = row * width;
+            int rowStart = (row - destRowBase) * width;
             int column = 0;
 
             for (; column + lanes <= width; column += lanes)
@@ -300,7 +303,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -320,7 +324,7 @@ internal static class GridFill
         {
             float worldY = originY + (row * step);
             TF rowY = TOps.F(worldY * frequency);
-            int rowStart = row * width;
+            int rowStart = (row - destRowBase) * width;
             int column = 0;
 
             for (; column + lanes <= width; column += lanes)
@@ -355,7 +359,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -375,7 +380,7 @@ internal static class GridFill
         {
             float worldY = originY + (row * step);
             TF rowY = TOps.F(worldY * frequency);
-            int rowStart = row * width;
+            int rowStart = (row - destRowBase) * width;
             int column = 0;
 
             for (; column + lanes <= width; column += lanes)
@@ -410,7 +415,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -430,7 +436,7 @@ internal static class GridFill
         {
             float worldY = originY + (row * step);
             TF rowY = TOps.F(worldY * frequency);
-            int rowStart = row * width;
+            int rowStart = (row - destRowBase) * width;
             int column = 0;
 
             for (; column + lanes <= width; column += lanes)
@@ -464,13 +470,14 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase = 0)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
     {
         if (typeof(TOps) == typeof(VectorOps)
-            && GridFillRowCache.TryRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount))
+            && GridFillRowCache.TryRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase))
         {
             return;
         }
@@ -479,28 +486,28 @@ internal static class GridFill
         {
             case NoiseType.OpenSimplex2:
                 Rows3TransformDispatch<TOps, TF, TI, OpenSimplex2Policy3D<TOps, TF, TI>>(
-                    default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case NoiseType.Perlin:
                 Rows3TransformDispatch<TOps, TF, TI, PerlinPolicy3D<TOps, TF, TI>>(
-                    default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case NoiseType.Value:
                 Rows3TransformDispatch<TOps, TF, TI, ValuePolicy3D<TOps, TF, TI>>(
-                    default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case NoiseType.ValueCubic:
                 Rows3TransformDispatch<TOps, TF, TI, ValueCubicPolicy3D<TOps, TF, TI>>(
-                    default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case NoiseType.Cellular:
                 Rows3TransformDispatch<TOps, TF, TI, CellularPolicy3D<TOps, TF, TI>>(
                     new(kernel.CellularDistance, kernel.CellularReturn, kernel.CellularJitter),
-                    kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
         }
     }
@@ -516,7 +523,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -526,22 +534,22 @@ internal static class GridFill
         {
             case TransformType3D.DefaultOpenSimplex2:
                 Rows3FractalDispatch<TOps, TF, TI, TKernel, DefaultOpenSimplex2Transform3D<TOps, TF, TI>>(
-                    kernelPolicy, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernelPolicy, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case TransformType3D.ImproveXYPlanes:
                 Rows3FractalDispatch<TOps, TF, TI, TKernel, ImproveXYTransform3D<TOps, TF, TI>>(
-                    kernelPolicy, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernelPolicy, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case TransformType3D.ImproveXZPlanes:
                 Rows3FractalDispatch<TOps, TF, TI, TKernel, ImproveXZTransform3D<TOps, TF, TI>>(
-                    kernelPolicy, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernelPolicy, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             default:
                 Rows3FractalDispatch<TOps, TF, TI, TKernel, IdentityTransform3D<TOps, TF, TI>>(
-                    kernelPolicy, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernelPolicy, default, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
         }
     }
@@ -558,7 +566,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -568,7 +577,7 @@ internal static class GridFill
         if (fractal.Type == FractalType.None || octaves <= 1)
         {
             Rows3Single<TOps, TF, TI, TKernel, TTransform>(
-                kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
             return;
         }
 
@@ -576,17 +585,17 @@ internal static class GridFill
         {
             case FractalType.Ridged:
                 Rows3Ridged<TOps, TF, TI, TKernel, TTransform>(
-                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             case FractalType.PingPong:
                 Rows3PingPong<TOps, TF, TI, TKernel, TTransform>(
-                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
 
             default:
                 Rows3FBm<TOps, TF, TI, TKernel, TTransform>(
-                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount);
+                    kernelPolicy, transform, kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase);
                 break;
         }
     }
@@ -603,7 +612,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -633,7 +643,7 @@ internal static class GridFill
         {
             float worldY = originY + (y * step);
             TF rowY = TOps.F(worldY * frequency);
-            int rowStart = row * width;
+            int rowStart = (row - destRowBase) * width;
             int column = 0;
 
             for (; column + lanes <= width; column += lanes)
@@ -686,7 +696,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -712,7 +723,7 @@ internal static class GridFill
         {
             float worldY = originY + (y * step);
             TF rowY = TOps.F(worldY * frequency);
-            int rowStart = row * width;
+            int rowStart = (row - destRowBase) * width;
             int column = 0;
 
             for (; column + lanes <= width; column += lanes)
@@ -756,7 +767,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -782,7 +794,7 @@ internal static class GridFill
         {
             float worldY = originY + (y * step);
             TF rowY = TOps.F(worldY * frequency);
-            int rowStart = row * width;
+            int rowStart = (row - destRowBase) * width;
             int column = 0;
 
             for (; column + lanes <= width; column += lanes)
@@ -826,7 +838,8 @@ internal static class GridFill
         float lastOctaveFade,
         Span<float> destination,
         int firstRow,
-        int rowCount)
+        int rowCount,
+        int destRowBase)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
@@ -852,7 +865,7 @@ internal static class GridFill
         {
             float worldY = originY + (y * step);
             TF rowY = TOps.F(worldY * frequency);
-            int rowStart = row * width;
+            int rowStart = (row - destRowBase) * width;
             int column = 0;
 
             for (; column + lanes <= width; column += lanes)
@@ -947,6 +960,291 @@ internal static class GridFill
                 z++;
                 worldZ = originZ + (z * step);
             }
+        }
+    }
+
+    private interface IOs2SFractal2D
+    {
+        System.Numerics.Vector<float> Evaluate(in FractalConfig fractal, int seed, System.Numerics.Vector<float> x, System.Numerics.Vector<float> y, int octaves);
+    }
+
+    private readonly struct Os2SSingle2D : IOs2SFractal2D
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public System.Numerics.Vector<float> Evaluate(in FractalConfig fractal, int seed, System.Numerics.Vector<float> x, System.Numerics.Vector<float> y, int octaves)
+            => default(OpenSimplex2SPolicy2D).Sample(VectorOps.I(seed), x, y);
+    }
+
+    private readonly struct Os2SFBm2D : IOs2SFractal2D
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public System.Numerics.Vector<float> Evaluate(in FractalConfig fractal, int seed, System.Numerics.Vector<float> x, System.Numerics.Vector<float> y, int octaves)
+            => FractalKernel.EvaluateFBm2<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>, OpenSimplex2SPolicy2D>(default, fractal, seed, x, y, octaves, 1f);
+    }
+
+    private readonly struct Os2SRidged2D : IOs2SFractal2D
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public System.Numerics.Vector<float> Evaluate(in FractalConfig fractal, int seed, System.Numerics.Vector<float> x, System.Numerics.Vector<float> y, int octaves)
+            => FractalKernel.EvaluateRidged2<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>, OpenSimplex2SPolicy2D>(default, fractal, seed, x, y, octaves, 1f);
+    }
+
+    private readonly struct Os2SPingPong2D : IOs2SFractal2D
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public System.Numerics.Vector<float> Evaluate(in FractalConfig fractal, int seed, System.Numerics.Vector<float> x, System.Numerics.Vector<float> y, int octaves)
+            => FractalKernel.EvaluatePingPong2<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>, OpenSimplex2SPolicy2D>(default, fractal, seed, x, y, octaves, 1f);
+    }
+
+    private interface IOs2SFractal3D
+    {
+        System.Numerics.Vector<float> Evaluate(in FractalConfig fractal, int seed, System.Numerics.Vector<float> x, System.Numerics.Vector<float> y, System.Numerics.Vector<float> z, int octaves);
+    }
+
+    private readonly struct Os2SSingle3D : IOs2SFractal3D
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public System.Numerics.Vector<float> Evaluate(in FractalConfig fractal, int seed, System.Numerics.Vector<float> x, System.Numerics.Vector<float> y, System.Numerics.Vector<float> z, int octaves)
+            => default(OpenSimplex2SPolicy3D).Sample(VectorOps.I(seed), x, y, z);
+    }
+
+    private readonly struct Os2SFBm3D : IOs2SFractal3D
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public System.Numerics.Vector<float> Evaluate(in FractalConfig fractal, int seed, System.Numerics.Vector<float> x, System.Numerics.Vector<float> y, System.Numerics.Vector<float> z, int octaves)
+            => FractalKernel.EvaluateFBm3<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>, OpenSimplex2SPolicy3D>(default, fractal, seed, x, y, z, octaves, 1f);
+    }
+
+    private readonly struct Os2SRidged3D : IOs2SFractal3D
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public System.Numerics.Vector<float> Evaluate(in FractalConfig fractal, int seed, System.Numerics.Vector<float> x, System.Numerics.Vector<float> y, System.Numerics.Vector<float> z, int octaves)
+            => FractalKernel.EvaluateRidged3<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>, OpenSimplex2SPolicy3D>(default, fractal, seed, x, y, z, octaves, 1f);
+    }
+
+    private readonly struct Os2SPingPong3D : IOs2SFractal3D
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public System.Numerics.Vector<float> Evaluate(in FractalConfig fractal, int seed, System.Numerics.Vector<float> x, System.Numerics.Vector<float> y, System.Numerics.Vector<float> z, int octaves)
+            => FractalKernel.EvaluatePingPong3<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>, OpenSimplex2SPolicy3D>(default, fractal, seed, x, y, z, octaves, 1f);
+    }
+
+    /// <summary>AVX2-vectorized 2D OpenSimplex2S bulk row fill matching <see cref="FastNoiseLiteCore"/> bit-for-bit.</summary>
+    public static void OpenSimplex2SRows2(
+        FastNoiseLiteCore core,
+        in FractalConfig fractal,
+        int seed,
+        float frequency,
+        in GridRegion2D region,
+        int octaves,
+        Span<float> destination,
+        int firstRow,
+        int rowCount)
+    {
+        switch (fractal.Type)
+        {
+            case FractalType.FBm:
+                OpenSimplex2SRows2Core<Os2SFBm2D>(core, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+            case FractalType.Ridged:
+                OpenSimplex2SRows2Core<Os2SRidged2D>(core, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+            case FractalType.PingPong:
+                OpenSimplex2SRows2Core<Os2SPingPong2D>(core, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+            default:
+                OpenSimplex2SRows2Core<Os2SSingle2D>(core, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+        }
+    }
+
+    private static void OpenSimplex2SRows2Core<TFractal>(
+        FastNoiseLiteCore core,
+        in FractalConfig fractal,
+        int seed,
+        float frequency,
+        in GridRegion2D region,
+        int octaves,
+        Span<float> destination,
+        int firstRow,
+        int rowCount)
+        where TFractal : struct, IOs2SFractal2D
+    {
+        int width = region.Width;
+        float step = region.Step;
+        float originX = region.OriginX;
+        float originY = region.OriginY;
+        System.Numerics.Vector<float> vFreq = VectorOps.F(frequency);
+        System.Numerics.Vector<float> stepOffsets = VectorOps.Ramp(0f, step);
+        OpenSimplex2Transform2D<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>> transform = default;
+        TFractal eval = default;
+        int endRow = firstRow + rowCount;
+
+        for (int row = firstRow; row < endRow; row++)
+        {
+            float worldY = originY + (row * step);
+            System.Numerics.Vector<float> rowY = VectorOps.F(worldY * frequency);
+            int rowStart = row * width;
+            int column = 0;
+
+            for (; column + 8 <= width; column += 8)
+            {
+                System.Numerics.Vector<float> vx = VectorOps.Mul(VectorOps.Add(VectorOps.F(originX + (column * step)), stepOffsets), vFreq);
+                System.Numerics.Vector<float> vy = rowY;
+                transform.ApplyScaled(ref vx, ref vy);
+                VectorOps.Store(eval.Evaluate(fractal, seed, vx, vy, octaves), destination, rowStart + column);
+            }
+
+            if (column < width)
+            {
+                FillOpenSimplex2STail2(core, originX, worldY, step, destination, rowStart, column, width);
+            }
+        }
+    }
+
+    /// <summary>AVX2-vectorized 3D OpenSimplex2S bulk row fill matching <see cref="FastNoiseLiteCore"/> bit-for-bit.</summary>
+    public static void OpenSimplex2SRows3(
+        FastNoiseLiteCore core,
+        in KernelConfig kernel,
+        in FractalConfig fractal,
+        int seed,
+        float frequency,
+        in GridRegion3D region,
+        int octaves,
+        Span<float> destination,
+        int firstRow,
+        int rowCount)
+    {
+        switch (kernel.Transform3D)
+        {
+            case TransformType3D.DefaultOpenSimplex2:
+                OpenSimplex2SRows3Dispatch<DefaultOpenSimplex2Transform3D<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>>>(
+                    core, default, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+            case TransformType3D.ImproveXYPlanes:
+                OpenSimplex2SRows3Dispatch<ImproveXYTransform3D<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>>>(
+                    core, default, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+            case TransformType3D.ImproveXZPlanes:
+                OpenSimplex2SRows3Dispatch<ImproveXZTransform3D<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>>>(
+                    core, default, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+            default:
+                OpenSimplex2SRows3Dispatch<IdentityTransform3D<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>>>(
+                    core, default, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+        }
+    }
+
+    private static void OpenSimplex2SRows3Dispatch<TTransform>(
+        FastNoiseLiteCore core,
+        TTransform transform,
+        in FractalConfig fractal,
+        int seed,
+        float frequency,
+        in GridRegion3D region,
+        int octaves,
+        Span<float> destination,
+        int firstRow,
+        int rowCount)
+        where TTransform : struct, ITransform3D<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>>
+    {
+        switch (fractal.Type)
+        {
+            case FractalType.FBm:
+                OpenSimplex2SRows3Core<TTransform, Os2SFBm3D>(core, transform, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+            case FractalType.Ridged:
+                OpenSimplex2SRows3Core<TTransform, Os2SRidged3D>(core, transform, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+            case FractalType.PingPong:
+                OpenSimplex2SRows3Core<TTransform, Os2SPingPong3D>(core, transform, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+            default:
+                OpenSimplex2SRows3Core<TTransform, Os2SSingle3D>(core, transform, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount);
+                break;
+        }
+    }
+
+    private static void OpenSimplex2SRows3Core<TTransform, TFractal>(
+        FastNoiseLiteCore core,
+        TTransform transform,
+        in FractalConfig fractal,
+        int seed,
+        float frequency,
+        in GridRegion3D region,
+        int octaves,
+        Span<float> destination,
+        int firstRow,
+        int rowCount)
+        where TTransform : struct, ITransform3D<VectorOps, System.Numerics.Vector<float>, System.Numerics.Vector<int>>
+        where TFractal : struct, IOs2SFractal3D
+    {
+        int width = region.Width;
+        int height = region.Height;
+        float step = region.Step;
+        float originX = region.OriginX;
+        float originY = region.OriginY;
+        float originZ = region.OriginZ;
+        System.Numerics.Vector<float> vFreq = VectorOps.F(frequency);
+        System.Numerics.Vector<float> stepOffsets = VectorOps.Ramp(0f, step);
+        TFractal eval = default;
+
+        int z = Math.DivRem(firstRow, height, out int y);
+        float worldZ = originZ + (z * step);
+        System.Numerics.Vector<float> rowZ = VectorOps.F(worldZ * frequency);
+        int endRow = firstRow + rowCount;
+
+        for (int row = firstRow; row < endRow; row++)
+        {
+            float worldY = originY + (y * step);
+            System.Numerics.Vector<float> rowY = VectorOps.F(worldY * frequency);
+            int rowStart = row * width;
+            int column = 0;
+
+            for (; column + 8 <= width; column += 8)
+            {
+                System.Numerics.Vector<float> vx = VectorOps.Mul(VectorOps.Add(VectorOps.F(originX + (column * step)), stepOffsets), vFreq);
+                System.Numerics.Vector<float> vy = rowY;
+                System.Numerics.Vector<float> vz = rowZ;
+                transform.ApplyScaled(ref vx, ref vy, ref vz);
+                VectorOps.Store(eval.Evaluate(fractal, seed, vx, vy, vz, octaves), destination, rowStart + column);
+            }
+
+            if (column < width)
+            {
+                FillOpenSimplex2STail3(core, originX, worldY, worldZ, step, destination, rowStart, column, width);
+            }
+
+            if (++y == height)
+            {
+                y = 0;
+                z++;
+                worldZ = originZ + (z * step);
+                rowZ = VectorOps.F(worldZ * frequency);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FillOpenSimplex2STail2(
+        FastNoiseLiteCore core, float originX, float worldY, float step,
+        Span<float> destination, int rowStart, int column, int width)
+    {
+        for (; column < width; column++)
+        {
+            destination[rowStart + column] = core.GetNoise(originX + (column * step), worldY);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FillOpenSimplex2STail3(
+        FastNoiseLiteCore core, float originX, float worldY, float worldZ, float step,
+        Span<float> destination, int rowStart, int column, int width)
+    {
+        for (; column < width; column++)
+        {
+            destination[rowStart + column] = core.GetNoise(originX + (column * step), worldY, worldZ);
         }
     }
 

@@ -211,4 +211,77 @@ internal static class PointFill
         Points3Core<ProceduralVectorOps, Vector<float>, Vector<int>, OpenSimplex2Policy3D<ProceduralVectorOps, Vector<float>, Vector<int>>>(
             default, kernel, fractal, seed, frequency, octaves, x, y, z, destination);
     }
+
+    /// <summary>Samples 2D OpenSimplex2S noise at each coordinate pair using AVX2.</summary>
+    public static void OpenSimplex2SPoints2(
+        FastNoiseLiteCore core,
+        in FractalConfig fractal,
+        int seed,
+        float frequency,
+        int octaves,
+        ReadOnlySpan<float> x,
+        ReadOnlySpan<float> y,
+        Span<float> destination)
+    {
+        int count = x.Length;
+        OpenSimplex2SPolicy2D policy = default;
+        int index = 0;
+        for (; index + 8 <= count; index += 8)
+        {
+            Vector<float> vx = VectorOps.Load(x.Slice(index));
+            Vector<float> vy = VectorOps.Load(y.Slice(index));
+            NoisePipeline.Transform2<VectorOps, Vector<float>, Vector<int>>(NoiseType.OpenSimplex2S, frequency, ref vx, ref vy);
+            Vector<float> value = fractal.Type switch
+            {
+                FractalType.FBm => FractalKernel.EvaluateFBm2<VectorOps, Vector<float>, Vector<int>, OpenSimplex2SPolicy2D>(policy, fractal, seed, vx, vy, octaves, 1f),
+                FractalType.Ridged => FractalKernel.EvaluateRidged2<VectorOps, Vector<float>, Vector<int>, OpenSimplex2SPolicy2D>(policy, fractal, seed, vx, vy, octaves, 1f),
+                FractalType.PingPong => FractalKernel.EvaluatePingPong2<VectorOps, Vector<float>, Vector<int>, OpenSimplex2SPolicy2D>(policy, fractal, seed, vx, vy, octaves, 1f),
+                _ => policy.Sample(VectorOps.I(seed), vx, vy),
+            };
+            VectorOps.Store(value, destination, index);
+        }
+
+        for (; index < count; index++)
+        {
+            destination[index] = core.GetNoise(x[index], y[index]);
+        }
+    }
+
+    /// <summary>Samples 3D OpenSimplex2S noise at each coordinate triple using AVX2.</summary>
+    public static void OpenSimplex2SPoints3(
+        FastNoiseLiteCore core,
+        in KernelConfig kernel,
+        in FractalConfig fractal,
+        int seed,
+        float frequency,
+        int octaves,
+        ReadOnlySpan<float> x,
+        ReadOnlySpan<float> y,
+        ReadOnlySpan<float> z,
+        Span<float> destination)
+    {
+        int count = x.Length;
+        OpenSimplex2SPolicy3D policy = default;
+        int index = 0;
+        for (; index + 8 <= count; index += 8)
+        {
+            Vector<float> vx = VectorOps.Load(x.Slice(index));
+            Vector<float> vy = VectorOps.Load(y.Slice(index));
+            Vector<float> vz = VectorOps.Load(z.Slice(index));
+            NoisePipeline.Transform3<VectorOps, Vector<float>, Vector<int>>(kernel.Transform3D, frequency, ref vx, ref vy, ref vz);
+            Vector<float> value = fractal.Type switch
+            {
+                FractalType.FBm => FractalKernel.EvaluateFBm3<VectorOps, Vector<float>, Vector<int>, OpenSimplex2SPolicy3D>(policy, fractal, seed, vx, vy, vz, octaves, 1f),
+                FractalType.Ridged => FractalKernel.EvaluateRidged3<VectorOps, Vector<float>, Vector<int>, OpenSimplex2SPolicy3D>(policy, fractal, seed, vx, vy, vz, octaves, 1f),
+                FractalType.PingPong => FractalKernel.EvaluatePingPong3<VectorOps, Vector<float>, Vector<int>, OpenSimplex2SPolicy3D>(policy, fractal, seed, vx, vy, vz, octaves, 1f),
+                _ => policy.Sample(VectorOps.I(seed), vx, vy, vz),
+            };
+            VectorOps.Store(value, destination, index);
+        }
+
+        for (; index < count; index++)
+        {
+            destination[index] = core.GetNoise(x[index], y[index], z[index]);
+        }
+    }
 }
