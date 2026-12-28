@@ -2,6 +2,120 @@ using System.Runtime.CompilerServices;
 
 namespace Tedd.FastNoise.Internal.Kernels;
 
+/// <summary>Zero-cost static-dispatch 2D noise kernel policy (JIT-05).</summary>
+internal interface INoiseKernel2D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    TF Sample(TI seed, TF x, TF y);
+}
+
+/// <summary>Zero-cost static-dispatch 3D noise kernel policy (JIT-05).</summary>
+internal interface INoiseKernel3D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    TF Sample(TI seed, TF x, TF y, TF z);
+}
+
+internal readonly struct OpenSimplex2Policy2D<TOps, TF, TI> : INoiseKernel2D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TF Sample(TI seed, TF x, TF y) => OpenSimplex2Kernel.Sample2<TOps, TF, TI>(seed, x, y);
+}
+
+internal readonly struct PerlinPolicy2D<TOps, TF, TI> : INoiseKernel2D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TF Sample(TI seed, TF x, TF y) => PerlinKernel.Sample2<TOps, TF, TI>(seed, x, y);
+}
+
+internal readonly struct ValuePolicy2D<TOps, TF, TI> : INoiseKernel2D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TF Sample(TI seed, TF x, TF y) => ValueKernel.Sample2<TOps, TF, TI>(seed, x, y);
+}
+
+internal readonly struct ValueCubicPolicy2D<TOps, TF, TI> : INoiseKernel2D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TF Sample(TI seed, TF x, TF y) => ValueCubicKernel.Sample2<TOps, TF, TI>(seed, x, y);
+}
+
+internal readonly struct CellularPolicy2D<TOps, TF, TI>(
+    CellularDistanceFunction distance,
+    CellularReturnType returnType,
+    float jitter) : INoiseKernel2D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TF Sample(TI seed, TF x, TF y) => CellularKernel.Sample2<TOps, TF, TI>(seed, x, y, distance, returnType, jitter);
+}
+
+internal readonly struct OpenSimplex2Policy3D<TOps, TF, TI> : INoiseKernel3D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TF Sample(TI seed, TF x, TF y, TF z) => OpenSimplex2Kernel.Sample3<TOps, TF, TI>(seed, x, y, z);
+}
+
+internal readonly struct PerlinPolicy3D<TOps, TF, TI> : INoiseKernel3D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TF Sample(TI seed, TF x, TF y, TF z) => PerlinKernel.Sample3<TOps, TF, TI>(seed, x, y, z);
+}
+
+internal readonly struct ValuePolicy3D<TOps, TF, TI> : INoiseKernel3D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TF Sample(TI seed, TF x, TF y, TF z) => ValueKernel.Sample3<TOps, TF, TI>(seed, x, y, z);
+}
+
+internal readonly struct ValueCubicPolicy3D<TOps, TF, TI> : INoiseKernel3D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TF Sample(TI seed, TF x, TF y, TF z) => ValueCubicKernel.Sample3<TOps, TF, TI>(seed, x, y, z);
+}
+
+internal readonly struct CellularPolicy3D<TOps, TF, TI>(
+    CellularDistanceFunction distance,
+    CellularReturnType returnType,
+    float jitter) : INoiseKernel3D<TOps, TF, TI>
+    where TOps : ISimdOps<TF, TI>
+    where TF : struct
+    where TI : struct
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TF Sample(TI seed, TF x, TF y, TF z) => CellularKernel.Sample3<TOps, TF, TI>(seed, x, y, z, distance, returnType, jitter);
+}
+
 /// <summary>Everything the octave loop needs. Copied into fills, never mutated during one.</summary>
 internal readonly struct FractalConfig
 {
@@ -44,73 +158,98 @@ internal readonly struct FractalConfig
 /// </remarks>
 internal static class FractalKernel
 {
-    /// <summary>Runs <paramref name="octaves"/> octaves in 2D over already-transformed coordinates.</summary>
-    /// <param name="kernel">Which algorithm each octave runs.</param>
-    /// <param name="fractal">Octave count, falloff and shaping at full detail.</param>
-    /// <param name="seed">Seed of the first octave; each subsequent octave adds one.</param>
-    /// <param name="x">Transformed X coordinate.</param>
-    /// <param name="y">Transformed Y coordinate.</param>
-    /// <param name="octaves">Octaves to actually run, at or below <see cref="FractalConfig.Octaves"/>.</param>
-    /// <param name="lastOctaveFade">Amplitude multiplier for the final octave, in (0, 1].</param>
+    /// <summary>Runs <paramref name="octaves"/> octaves in 2D using a statically-dispatched kernel policy.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TF Fractal2<TOps, TF, TI>(
-        in KernelConfig kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
+    public static TF Evaluate2<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
+        where TKernel : struct, INoiseKernel2D<TOps, TF, TI>
     {
         if (fractal.Type == FractalType.None || octaves <= 1)
         {
-            TF single = NoisePipeline.Single2<TOps, TF, TI>(kernel, TOps.I(seed), x, y);
-
-            // The fade applies to a plain single-octave source too, not just to a fractal that level
-            // of detail has worn down to one octave. Without this a non-fractal layer keeps full
-            // amplitude at every zoom, which is exactly the layer whose detail should disappear first.
+            TF single = kernel.Sample(TOps.I(seed), x, y);
             TF shaped = fractal.Type == FractalType.None ? single : ShapeSingle<TOps, TF, TI>(fractal, single);
-            return TOps.Mul(shaped, TOps.F(lastOctaveFade));
+            return lastOctaveFade == 1f ? shaped : TOps.Mul(shaped, TOps.F(lastOctaveFade));
         }
 
+        return fractal.Type switch
+        {
+            FractalType.Ridged => EvaluateRidged2<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, octaves, lastOctaveFade),
+            FractalType.PingPong => EvaluatePingPong2<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, octaves, lastOctaveFade),
+            _ => EvaluateFBm2<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, octaves, lastOctaveFade),
+        };
+    }
+
+    /// <summary>Runs <paramref name="octaves"/> octaves in 3D using a statically-dispatched kernel policy.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static TF Evaluate3<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel3D<TOps, TF, TI>
+    {
+        if (fractal.Type == FractalType.None || octaves <= 1)
+        {
+            TF single = kernel.Sample(TOps.I(seed), x, y, z);
+            TF shaped = fractal.Type == FractalType.None ? single : ShapeSingle<TOps, TF, TI>(fractal, single);
+            return lastOctaveFade == 1f ? shaped : TOps.Mul(shaped, TOps.F(lastOctaveFade));
+        }
+
+        return fractal.Type switch
+        {
+            FractalType.Ridged => EvaluateRidged3<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            FractalType.PingPong => EvaluatePingPong3<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            _ => EvaluateFBm3<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, z, octaves, lastOctaveFade),
+        };
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static TF EvaluateFBm2<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel2D<TOps, TF, TI>
+    {
         TF sum = TOps.F(0f);
         TF amp = TOps.F(fractal.Bounding);
         TF lacunarity = TOps.F(fractal.Lacunarity);
         TF gain = TOps.F(fractal.Gain);
-        TF weighted = TOps.F(fractal.WeightedStrength);
+        float weightedStrength = fractal.WeightedStrength;
+        TF weighted = TOps.F(weightedStrength);
+        TF one = TOps.F(1f);
+        TF two = TOps.F(2f);
+        TF half = TOps.F(0.5f);
+        TI seedVec = TOps.I(seed);
+        TI iOne = TOps.I(1);
+        int last = octaves - 1;
 
-        for (int octave = 0; octave < octaves; octave++)
+        for (int octave = 0; ; octave++)
         {
-            // Level of detail may ask for the finest surviving octave at reduced amplitude, so it
-            // ramps in rather than popping into existence as the camera approaches.
-            if (lastOctaveFade != 1f && octave == octaves - 1)
+            if (lastOctaveFade != 1f && octave == last)
             {
                 amp = TOps.Mul(amp, TOps.F(lastOctaveFade));
             }
 
-            TF noise = NoisePipeline.Single2<TOps, TF, TI>(kernel, TOps.I(seed + octave), x, y);
+            TF noise = kernel.Sample(seedVec, x, y);
+            sum = TOps.Add(sum, TOps.Mul(noise, amp));
 
-            TF weight;
-            switch (fractal.Type)
+            if (octave == last)
             {
-                case FractalType.Ridged:
-                    noise = TOps.Abs(noise);
-                    sum = TOps.Add(sum, TOps.Mul(TOps.Add(TOps.Mul(noise, TOps.F(-2f)), TOps.F(1f)), amp));
-                    weight = TOps.Sub(TOps.F(1f), noise);
-                    break;
-
-                case FractalType.PingPong:
-                    noise = NoiseMath.PingPong<TOps, TF, TI>(
-                        TOps.Mul(TOps.Add(noise, TOps.F(1f)), TOps.F(fractal.PingPongStrength)));
-                    sum = TOps.Add(sum, TOps.Mul(TOps.Mul(TOps.Sub(noise, TOps.F(0.5f)), TOps.F(2f)), amp));
-                    weight = noise;
-                    break;
-
-                default:
-                    sum = TOps.Add(sum, TOps.Mul(noise, amp));
-                    // 2D clamps the weight to 2 before halving; 3D does not. The reference's asymmetry.
-                    weight = TOps.Mul(TOps.Min(TOps.Add(noise, TOps.F(1f)), TOps.F(2f)), TOps.F(0.5f));
-                    break;
+                break;
             }
 
-            amp = TOps.Mul(amp, NoiseMath.Lerp<TOps, TF, TI>(TOps.F(1f), weight, weighted));
+            if (weightedStrength != 0f)
+            {
+                // 2D clamps the weight to 2 before halving; 3D does not. The reference's asymmetry.
+                TF weight = TOps.Mul(TOps.Min(TOps.Add(noise, one), two), half);
+                amp = TOps.Mul(amp, NoiseMath.Lerp<TOps, TF, TI>(one, weight, weighted));
+            }
+
+            seedVec = TOps.AddI(seedVec, iOne);
             x = TOps.Mul(x, lacunarity);
             y = TOps.Mul(y, lacunarity);
             amp = TOps.Mul(amp, gain);
@@ -119,73 +258,149 @@ internal static class FractalKernel
         return sum;
     }
 
-    /// <summary>Runs <paramref name="octaves"/> octaves in 3D over already-transformed coordinates.</summary>
-    /// <param name="kernel">Which algorithm each octave runs.</param>
-    /// <param name="fractal">Octave count, falloff and shaping at full detail.</param>
-    /// <param name="seed">Seed of the first octave; each subsequent octave adds one.</param>
-    /// <param name="x">Transformed X coordinate.</param>
-    /// <param name="y">Transformed Y coordinate.</param>
-    /// <param name="z">Transformed Z coordinate.</param>
-    /// <param name="octaves">Octaves to actually run, at or below <see cref="FractalConfig.Octaves"/>.</param>
-    /// <param name="lastOctaveFade">Amplitude multiplier for the final octave, in (0, 1].</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TF Fractal3<TOps, TF, TI>(
-        in KernelConfig kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
+    internal static TF EvaluateRidged2<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
+        where TKernel : struct, INoiseKernel2D<TOps, TF, TI>
     {
-        if (fractal.Type == FractalType.None || octaves <= 1)
-        {
-            TF single = NoisePipeline.Single3<TOps, TF, TI>(kernel, TOps.I(seed), x, y, z);
-
-            // The fade applies to a plain single-octave source too, not just to a fractal that level
-            // of detail has worn down to one octave. Without this a non-fractal layer keeps full
-            // amplitude at every zoom, which is exactly the layer whose detail should disappear first.
-            TF shaped = fractal.Type == FractalType.None ? single : ShapeSingle<TOps, TF, TI>(fractal, single);
-            return TOps.Mul(shaped, TOps.F(lastOctaveFade));
-        }
-
         TF sum = TOps.F(0f);
         TF amp = TOps.F(fractal.Bounding);
         TF lacunarity = TOps.F(fractal.Lacunarity);
         TF gain = TOps.F(fractal.Gain);
-        TF weighted = TOps.F(fractal.WeightedStrength);
+        float weightedStrength = fractal.WeightedStrength;
+        TF weighted = TOps.F(weightedStrength);
+        TF one = TOps.F(1f);
+        TF negTwo = TOps.F(-2f);
+        TI seedVec = TOps.I(seed);
+        TI iOne = TOps.I(1);
+        int last = octaves - 1;
 
-        for (int octave = 0; octave < octaves; octave++)
+        for (int octave = 0; ; octave++)
         {
-            // Level of detail may ask for the finest surviving octave at reduced amplitude, so it
-            // ramps in rather than popping into existence as the camera approaches.
-            if (lastOctaveFade != 1f && octave == octaves - 1)
+            if (lastOctaveFade != 1f && octave == last)
             {
                 amp = TOps.Mul(amp, TOps.F(lastOctaveFade));
             }
 
-            TF noise = NoisePipeline.Single3<TOps, TF, TI>(kernel, TOps.I(seed + octave), x, y, z);
+            TF noise = TOps.Abs(kernel.Sample(seedVec, x, y));
+            sum = TOps.Add(sum, TOps.Mul(TOps.Add(TOps.Mul(noise, negTwo), one), amp));
 
-            TF weight;
-            switch (fractal.Type)
+            if (octave == last)
             {
-                case FractalType.Ridged:
-                    noise = TOps.Abs(noise);
-                    sum = TOps.Add(sum, TOps.Mul(TOps.Add(TOps.Mul(noise, TOps.F(-2f)), TOps.F(1f)), amp));
-                    weight = TOps.Sub(TOps.F(1f), noise);
-                    break;
-
-                case FractalType.PingPong:
-                    noise = NoiseMath.PingPong<TOps, TF, TI>(
-                        TOps.Mul(TOps.Add(noise, TOps.F(1f)), TOps.F(fractal.PingPongStrength)));
-                    sum = TOps.Add(sum, TOps.Mul(TOps.Mul(TOps.Sub(noise, TOps.F(0.5f)), TOps.F(2f)), amp));
-                    weight = noise;
-                    break;
-
-                default:
-                    sum = TOps.Add(sum, TOps.Mul(noise, amp));
-                    weight = TOps.Mul(TOps.Add(noise, TOps.F(1f)), TOps.F(0.5f));
-                    break;
+                break;
             }
 
-            amp = TOps.Mul(amp, NoiseMath.Lerp<TOps, TF, TI>(TOps.F(1f), weight, weighted));
+            if (weightedStrength != 0f)
+            {
+                TF weight = TOps.Sub(one, noise);
+                amp = TOps.Mul(amp, NoiseMath.Lerp<TOps, TF, TI>(one, weight, weighted));
+            }
+
+            seedVec = TOps.AddI(seedVec, iOne);
+            x = TOps.Mul(x, lacunarity);
+            y = TOps.Mul(y, lacunarity);
+            amp = TOps.Mul(amp, gain);
+        }
+
+        return sum;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static TF EvaluatePingPong2<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel2D<TOps, TF, TI>
+    {
+        TF sum = TOps.F(0f);
+        TF amp = TOps.F(fractal.Bounding);
+        TF lacunarity = TOps.F(fractal.Lacunarity);
+        TF gain = TOps.F(fractal.Gain);
+        float weightedStrength = fractal.WeightedStrength;
+        TF weighted = TOps.F(weightedStrength);
+        TF pingPongStrength = TOps.F(fractal.PingPongStrength);
+        TF one = TOps.F(1f);
+        TF two = TOps.F(2f);
+        TF half = TOps.F(0.5f);
+        TI seedVec = TOps.I(seed);
+        TI iOne = TOps.I(1);
+        int last = octaves - 1;
+
+        for (int octave = 0; ; octave++)
+        {
+            if (lastOctaveFade != 1f && octave == last)
+            {
+                amp = TOps.Mul(amp, TOps.F(lastOctaveFade));
+            }
+
+            TF noise = NoiseMath.PingPong<TOps, TF, TI>(TOps.Mul(TOps.Add(kernel.Sample(seedVec, x, y), one), pingPongStrength));
+            sum = TOps.Add(sum, TOps.Mul(TOps.Mul(TOps.Sub(noise, half), two), amp));
+
+            if (octave == last)
+            {
+                break;
+            }
+
+            if (weightedStrength != 0f)
+            {
+                amp = TOps.Mul(amp, NoiseMath.Lerp<TOps, TF, TI>(one, noise, weighted));
+            }
+
+            seedVec = TOps.AddI(seedVec, iOne);
+            x = TOps.Mul(x, lacunarity);
+            y = TOps.Mul(y, lacunarity);
+            amp = TOps.Mul(amp, gain);
+        }
+
+        return sum;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static TF EvaluateFBm3<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel3D<TOps, TF, TI>
+    {
+        TF sum = TOps.F(0f);
+        TF amp = TOps.F(fractal.Bounding);
+        TF lacunarity = TOps.F(fractal.Lacunarity);
+        TF gain = TOps.F(fractal.Gain);
+        float weightedStrength = fractal.WeightedStrength;
+        TF weighted = TOps.F(weightedStrength);
+        TF one = TOps.F(1f);
+        TF half = TOps.F(0.5f);
+        TI seedVec = TOps.I(seed);
+        TI iOne = TOps.I(1);
+        int last = octaves - 1;
+
+        for (int octave = 0; ; octave++)
+        {
+            if (lastOctaveFade != 1f && octave == last)
+            {
+                amp = TOps.Mul(amp, TOps.F(lastOctaveFade));
+            }
+
+            TF noise = kernel.Sample(seedVec, x, y, z);
+            sum = TOps.Add(sum, TOps.Mul(noise, amp));
+
+            if (octave == last)
+            {
+                break;
+            }
+
+            if (weightedStrength != 0f)
+            {
+                TF weight = TOps.Mul(TOps.Add(noise, one), half);
+                amp = TOps.Mul(amp, NoiseMath.Lerp<TOps, TF, TI>(one, weight, weighted));
+            }
+
+            seedVec = TOps.AddI(seedVec, iOne);
             x = TOps.Mul(x, lacunarity);
             y = TOps.Mul(y, lacunarity);
             z = TOps.Mul(z, lacunarity);
@@ -195,94 +410,155 @@ internal static class FractalKernel
         return sum;
     }
 
-    // Direct algorithm selection for immutable procedural requests. The general octave loop
-    // stays in its own method so callers can inline it without an extra generic call boundary.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static TF EvaluateRidged3<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel3D<TOps, TF, TI>
+    {
+        TF sum = TOps.F(0f);
+        TF amp = TOps.F(fractal.Bounding);
+        TF lacunarity = TOps.F(fractal.Lacunarity);
+        TF gain = TOps.F(fractal.Gain);
+        float weightedStrength = fractal.WeightedStrength;
+        TF weighted = TOps.F(weightedStrength);
+        TF one = TOps.F(1f);
+        TF negTwo = TOps.F(-2f);
+        TI seedVec = TOps.I(seed);
+        TI iOne = TOps.I(1);
+        int last = octaves - 1;
+
+        for (int octave = 0; ; octave++)
+        {
+            if (lastOctaveFade != 1f && octave == last)
+            {
+                amp = TOps.Mul(amp, TOps.F(lastOctaveFade));
+            }
+
+            TF noise = TOps.Abs(kernel.Sample(seedVec, x, y, z));
+            sum = TOps.Add(sum, TOps.Mul(TOps.Add(TOps.Mul(noise, negTwo), one), amp));
+
+            if (octave == last)
+            {
+                break;
+            }
+
+            if (weightedStrength != 0f)
+            {
+                TF weight = TOps.Sub(one, noise);
+                amp = TOps.Mul(amp, NoiseMath.Lerp<TOps, TF, TI>(one, weight, weighted));
+            }
+
+            seedVec = TOps.AddI(seedVec, iOne);
+            x = TOps.Mul(x, lacunarity);
+            y = TOps.Mul(y, lacunarity);
+            z = TOps.Mul(z, lacunarity);
+            amp = TOps.Mul(amp, gain);
+        }
+
+        return sum;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static TF EvaluatePingPong3<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel3D<TOps, TF, TI>
+    {
+        TF sum = TOps.F(0f);
+        TF amp = TOps.F(fractal.Bounding);
+        TF lacunarity = TOps.F(fractal.Lacunarity);
+        TF gain = TOps.F(fractal.Gain);
+        float weightedStrength = fractal.WeightedStrength;
+        TF weighted = TOps.F(weightedStrength);
+        TF pingPongStrength = TOps.F(fractal.PingPongStrength);
+        TF one = TOps.F(1f);
+        TF two = TOps.F(2f);
+        TF half = TOps.F(0.5f);
+        TI seedVec = TOps.I(seed);
+        TI iOne = TOps.I(1);
+        int last = octaves - 1;
+
+        for (int octave = 0; ; octave++)
+        {
+            if (lastOctaveFade != 1f && octave == last)
+            {
+                amp = TOps.Mul(amp, TOps.F(lastOctaveFade));
+            }
+
+            TF noise = NoiseMath.PingPong<TOps, TF, TI>(TOps.Mul(TOps.Add(kernel.Sample(seedVec, x, y, z), one), pingPongStrength));
+            sum = TOps.Add(sum, TOps.Mul(TOps.Mul(TOps.Sub(noise, half), two), amp));
+
+            if (octave == last)
+            {
+                break;
+            }
+
+            if (weightedStrength != 0f)
+            {
+                amp = TOps.Mul(amp, NoiseMath.Lerp<TOps, TF, TI>(one, noise, weighted));
+            }
+
+            seedVec = TOps.AddI(seedVec, iOne);
+            x = TOps.Mul(x, lacunarity);
+            y = TOps.Mul(y, lacunarity);
+            z = TOps.Mul(z, lacunarity);
+            amp = TOps.Mul(amp, gain);
+        }
+
+        return sum;
+    }
+
+    /// <summary>Runs <paramref name="octaves"/> octaves in 2D over already-transformed coordinates.</summary>
+    public static TF Fractal2<TOps, TF, TI>(
+        in KernelConfig kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        => kernel.NoiseType switch
+        {
+            NoiseType.OpenSimplex2 => Evaluate2<TOps, TF, TI, OpenSimplex2Policy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
+            NoiseType.Perlin => Evaluate2<TOps, TF, TI, PerlinPolicy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
+            NoiseType.Value => Evaluate2<TOps, TF, TI, ValuePolicy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
+            NoiseType.ValueCubic => Evaluate2<TOps, TF, TI, ValueCubicPolicy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
+            NoiseType.Cellular => Evaluate2<TOps, TF, TI, CellularPolicy2D<TOps, TF, TI>>(
+                new(kernel.CellularDistance, kernel.CellularReturn, kernel.CellularJitter), fractal, seed, x, y, octaves, lastOctaveFade),
+            _ => TOps.F(0f),
+        };
+
     /// <summary>Runs <paramref name="octaves"/> octaves in 3D over already-transformed coordinates.</summary>
-    /// <param name="kernel">Which algorithm each octave runs.</param>
-    /// <param name="fractal">Octave count, falloff and shaping at full detail.</param>
-    /// <param name="seed">Seed of the first octave; each subsequent octave adds one.</param>
-    /// <param name="x">Transformed X coordinate.</param>
-    /// <param name="y">Transformed Y coordinate.</param>
-    /// <param name="z">Transformed Z coordinate.</param>
-    /// <param name="octaves">Octaves to actually run, at or below <see cref="FractalConfig.Octaves"/>.</param>
-    /// <param name="lastOctaveFade">Amplitude multiplier for the final octave, in (0, 1].</param>
+    public static TF Fractal3<TOps, TF, TI>(
+        in KernelConfig kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        => kernel.NoiseType switch
+        {
+            NoiseType.OpenSimplex2 => Evaluate3<TOps, TF, TI, OpenSimplex2Policy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            NoiseType.Perlin => Evaluate3<TOps, TF, TI, PerlinPolicy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            NoiseType.Value => Evaluate3<TOps, TF, TI, ValuePolicy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            NoiseType.ValueCubic => Evaluate3<TOps, TF, TI, ValueCubicPolicy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            NoiseType.Cellular => Evaluate3<TOps, TF, TI, CellularPolicy3D<TOps, TF, TI>>(
+                new(kernel.CellularDistance, kernel.CellularReturn, kernel.CellularJitter), fractal, seed, x, y, z, octaves, lastOctaveFade),
+            _ => TOps.F(0f),
+        };
+
+    /// <summary>Direct 3D OpenSimplex2 fractal entry point for procedural graphs and point batches.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static TF OpenSimplex3<TOps, TF, TI>(
         in KernelConfig kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
-    {
-        if (fractal.Type == FractalType.None || octaves <= 1)
-        {
-            TF single = OpenSimplex2Kernel.Sample3<TOps, TF, TI>(TOps.I(seed), x, y, z);
+        => Evaluate3<TOps, TF, TI, OpenSimplex2Policy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade);
 
-            // The fade applies to a plain single-octave source too, not just to a fractal that level
-            // of detail has worn down to one octave. Without this a non-fractal layer keeps full
-            // amplitude at every zoom, which is exactly the layer whose detail should disappear first.
-            TF shaped = fractal.Type == FractalType.None ? single : ShapeSingle<TOps, TF, TI>(fractal, single);
-            return TOps.Mul(shaped, TOps.F(lastOctaveFade));
-        }
-
-        TF sum = TOps.F(0f);
-        TF amp = TOps.F(fractal.Bounding);
-        TF lacunarity = TOps.F(fractal.Lacunarity);
-        TF gain = TOps.F(fractal.Gain);
-        TF weighted = TOps.F(fractal.WeightedStrength);
-
-        for (int octave = 0; octave < octaves; octave++)
-        {
-            // Level of detail may ask for the finest surviving octave at reduced amplitude, so it
-            // ramps in rather than popping into existence as the camera approaches.
-            if (lastOctaveFade != 1f && octave == octaves - 1)
-            {
-                amp = TOps.Mul(amp, TOps.F(lastOctaveFade));
-            }
-
-            TF noise = OpenSimplex2Kernel.Sample3<TOps, TF, TI>(TOps.I(seed + octave), x, y, z);
-
-            TF weight;
-            switch (fractal.Type)
-            {
-                case FractalType.Ridged:
-                    noise = TOps.Abs(noise);
-                    sum = TOps.Add(sum, TOps.Mul(TOps.Add(TOps.Mul(noise, TOps.F(-2f)), TOps.F(1f)), amp));
-                    weight = TOps.Sub(TOps.F(1f), noise);
-                    break;
-
-                case FractalType.PingPong:
-                    noise = NoiseMath.PingPong<TOps, TF, TI>(
-                        TOps.Mul(TOps.Add(noise, TOps.F(1f)), TOps.F(fractal.PingPongStrength)));
-                    sum = TOps.Add(sum, TOps.Mul(TOps.Mul(TOps.Sub(noise, TOps.F(0.5f)), TOps.F(2f)), amp));
-                    weight = noise;
-                    break;
-
-                default:
-                    sum = TOps.Add(sum, TOps.Mul(noise, amp));
-                    weight = TOps.Mul(TOps.Add(noise, TOps.F(1f)), TOps.F(0.5f));
-                    break;
-            }
-
-            amp = TOps.Mul(amp, NoiseMath.Lerp<TOps, TF, TI>(TOps.F(1f), weight, weighted));
-            x = TOps.Mul(x, lacunarity);
-            y = TOps.Mul(y, lacunarity);
-            z = TOps.Mul(z, lacunarity);
-            amp = TOps.Mul(amp, gain);
-        }
-
-        return sum;
-    }
-
-    /// <summary>
-    /// Applies a fractal's per-octave shaping to a single octave.
-    /// </summary>
-    /// <remarks>
-    /// Reached when level of detail has culled a stack down to one octave. Without this, a ridged
-    /// stack seen from orbit would lose its ridges and turn into plain gradient noise as the
-    /// octave count fell to one, which reads as the terrain melting.
-    /// </remarks>
+    /// <summary>Applies a fractal's per-octave shaping to a single octave.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static TF ShapeSingle<TOps, TF, TI>(in FractalConfig fractal, TF noise)
+    internal static TF ShapeSingle<TOps, TF, TI>(in FractalConfig fractal, TF noise)
         where TOps : ISimdOps<TF, TI>
         where TF : struct
         where TI : struct
