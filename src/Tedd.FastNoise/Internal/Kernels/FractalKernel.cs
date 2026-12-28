@@ -159,6 +159,7 @@ internal readonly struct FractalConfig
 /// The small inconsistencies between the 2D and 3D weighting are the reference's, kept for
 /// compatibility rather than tidied.
 /// </remarks>
+[SkipLocalsInit]
 internal static class FractalKernel
 {
     /// <summary>Runs <paramref name="octaves"/> octaves in 2D using a statically-dispatched kernel policy.</summary>
@@ -533,6 +534,138 @@ internal static class FractalKernel
         return sum;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static float Sample2OpenSimplex2Scalar(int seed, float x, float y)
+        => OpenSimplex2Kernel.Sample2<ScalarOps, float, int>(seed, x, y);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static float Sample2PerlinScalar(int seed, float x, float y)
+        => PerlinKernel.Sample2<ScalarOps, float, int>(seed, x, y);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static float Sample2ValueScalar(int seed, float x, float y)
+        => ValueKernel.Sample2<ScalarOps, float, int>(seed, x, y);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static float Sample2ValueCubicScalar(int seed, float x, float y)
+        => ValueCubicKernel.Sample2<ScalarOps, float, int>(seed, x, y);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static float Sample3OpenSimplex2Scalar(int seed, float x, float y, float z)
+        => OpenSimplex2Kernel.Sample3<ScalarOps, float, int>(seed, x, y, z);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static float Sample3PerlinScalar(int seed, float x, float y, float z)
+        => PerlinKernel.Sample3<ScalarOps, float, int>(seed, x, y, z);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static float Sample3ValueScalar(int seed, float x, float y, float z)
+        => ValueKernel.Sample3<ScalarOps, float, int>(seed, x, y, z);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static float Sample3ValueCubicScalar(int seed, float x, float y, float z)
+        => ValueCubicKernel.Sample3<ScalarOps, float, int>(seed, x, y, z);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static TF EvaluateDispatch2<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel2D<TOps, TF, TI>
+    {
+        if (fractal.Type == FractalType.None || octaves <= 1)
+        {
+            TF single = kernel.Sample(TOps.I(seed), x, y);
+            TF shaped = fractal.Type == FractalType.None ? single : ShapeSingle<TOps, TF, TI>(fractal, single);
+            return lastOctaveFade == 1f ? shaped : TOps.Mul(shaped, TOps.F(lastOctaveFade));
+        }
+
+        return fractal.Type switch
+        {
+            FractalType.Ridged => EvaluateRidged2NoInline<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, octaves, lastOctaveFade),
+            FractalType.PingPong => EvaluatePingPong2NoInline<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, octaves, lastOctaveFade),
+            _ => EvaluateFBm2NoInline<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, octaves, lastOctaveFade),
+        };
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static TF EvaluateFBm2NoInline<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel2D<TOps, TF, TI>
+        => EvaluateFBm2<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, octaves, lastOctaveFade);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static TF EvaluateRidged2NoInline<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel2D<TOps, TF, TI>
+        => EvaluateRidged2<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, octaves, lastOctaveFade);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static TF EvaluatePingPong2NoInline<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel2D<TOps, TF, TI>
+        => EvaluatePingPong2<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, octaves, lastOctaveFade);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static TF EvaluateDispatch3<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel3D<TOps, TF, TI>
+    {
+        if (fractal.Type == FractalType.None || octaves <= 1)
+        {
+            TF single = kernel.Sample(TOps.I(seed), x, y, z);
+            TF shaped = fractal.Type == FractalType.None ? single : ShapeSingle<TOps, TF, TI>(fractal, single);
+            return lastOctaveFade == 1f ? shaped : TOps.Mul(shaped, TOps.F(lastOctaveFade));
+        }
+
+        return fractal.Type switch
+        {
+            FractalType.Ridged => EvaluateRidged3NoInline<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            FractalType.PingPong => EvaluatePingPong3NoInline<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            _ => EvaluateFBm3NoInline<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, z, octaves, lastOctaveFade),
+        };
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static TF EvaluateFBm3NoInline<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel3D<TOps, TF, TI>
+        => EvaluateFBm3<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, z, octaves, lastOctaveFade);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static TF EvaluateRidged3NoInline<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel3D<TOps, TF, TI>
+        => EvaluateRidged3<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, z, octaves, lastOctaveFade);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static TF EvaluatePingPong3NoInline<TOps, TF, TI, TKernel>(
+        TKernel kernel, in FractalConfig fractal, int seed, TF x, TF y, TF z, int octaves, float lastOctaveFade)
+        where TOps : ISimdOps<TF, TI>
+        where TF : struct
+        where TI : struct
+        where TKernel : struct, INoiseKernel3D<TOps, TF, TI>
+        => EvaluatePingPong3<TOps, TF, TI, TKernel>(kernel, fractal, seed, x, y, z, octaves, lastOctaveFade);
+
     /// <summary>Runs <paramref name="octaves"/> octaves in 2D over already-transformed coordinates.</summary>
     public static TF Fractal2<TOps, TF, TI>(
         in KernelConfig kernel, in FractalConfig fractal, int seed, TF x, TF y, int octaves, float lastOctaveFade)
@@ -541,11 +674,11 @@ internal static class FractalKernel
         where TI : struct
         => kernel.NoiseType switch
         {
-            NoiseType.OpenSimplex2 => Evaluate2<TOps, TF, TI, OpenSimplex2Policy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
-            NoiseType.Perlin => Evaluate2<TOps, TF, TI, PerlinPolicy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
-            NoiseType.Value => Evaluate2<TOps, TF, TI, ValuePolicy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
-            NoiseType.ValueCubic => Evaluate2<TOps, TF, TI, ValueCubicPolicy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
-            NoiseType.Cellular => Evaluate2<TOps, TF, TI, CellularPolicy2D<TOps, TF, TI>>(
+            NoiseType.OpenSimplex2 => EvaluateDispatch2<TOps, TF, TI, OpenSimplex2Policy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
+            NoiseType.Perlin => EvaluateDispatch2<TOps, TF, TI, PerlinPolicy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
+            NoiseType.Value => EvaluateDispatch2<TOps, TF, TI, ValuePolicy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
+            NoiseType.ValueCubic => EvaluateDispatch2<TOps, TF, TI, ValueCubicPolicy2D<TOps, TF, TI>>(default, fractal, seed, x, y, octaves, lastOctaveFade),
+            NoiseType.Cellular => EvaluateDispatch2<TOps, TF, TI, CellularPolicy2D<TOps, TF, TI>>(
                 new(kernel.CellularDistance, kernel.CellularReturn, kernel.CellularJitter), fractal, seed, x, y, octaves, lastOctaveFade),
             _ => TOps.F(0f),
         };
@@ -558,11 +691,11 @@ internal static class FractalKernel
         where TI : struct
         => kernel.NoiseType switch
         {
-            NoiseType.OpenSimplex2 => Evaluate3<TOps, TF, TI, OpenSimplex2Policy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
-            NoiseType.Perlin => Evaluate3<TOps, TF, TI, PerlinPolicy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
-            NoiseType.Value => Evaluate3<TOps, TF, TI, ValuePolicy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
-            NoiseType.ValueCubic => Evaluate3<TOps, TF, TI, ValueCubicPolicy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
-            NoiseType.Cellular => Evaluate3<TOps, TF, TI, CellularPolicy3D<TOps, TF, TI>>(
+            NoiseType.OpenSimplex2 => EvaluateDispatch3<TOps, TF, TI, OpenSimplex2Policy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            NoiseType.Perlin => EvaluateDispatch3<TOps, TF, TI, PerlinPolicy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            NoiseType.Value => EvaluateDispatch3<TOps, TF, TI, ValuePolicy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            NoiseType.ValueCubic => EvaluateDispatch3<TOps, TF, TI, ValueCubicPolicy3D<TOps, TF, TI>>(default, fractal, seed, x, y, z, octaves, lastOctaveFade),
+            NoiseType.Cellular => EvaluateDispatch3<TOps, TF, TI, CellularPolicy3D<TOps, TF, TI>>(
                 new(kernel.CellularDistance, kernel.CellularReturn, kernel.CellularJitter), fractal, seed, x, y, z, octaves, lastOctaveFade),
             _ => TOps.F(0f),
         };

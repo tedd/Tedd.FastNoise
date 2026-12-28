@@ -294,6 +294,20 @@ public sealed partial class NoiseGenerator
         }
 
         NoisePipeline.Transform2<ScalarOps, float, int>(_noiseType, _frequency, ref x, ref y);
+        if (_fractalType == FractalType.None)
+        {
+            return _noiseType switch
+            {
+                NoiseType.OpenSimplex2 => FractalKernel.Sample2OpenSimplex2Scalar(_seed, x, y),
+                NoiseType.Perlin => FractalKernel.Sample2PerlinScalar(_seed, x, y),
+                NoiseType.Value => FractalKernel.Sample2ValueScalar(_seed, x, y),
+                NoiseType.ValueCubic => FractalKernel.Sample2ValueCubicScalar(_seed, x, y),
+                NoiseType.Cellular => CellularKernel.Sample2<ScalarOps, float, int>(
+                    _seed, x, y, _cellularDistanceFunction, _cellularReturnType, _cellularJitter),
+                _ => 0f,
+            };
+        }
+
         KernelConfig kernel = BuildKernelConfig();
         FractalConfig fractal = BuildFractalConfig();
 
@@ -312,6 +326,20 @@ public sealed partial class NoiseGenerator
         }
 
         NoisePipeline.Transform3<ScalarOps, float, int>(_transformType3D, _frequency, ref x, ref y, ref z);
+        if (_fractalType == FractalType.None)
+        {
+            return _noiseType switch
+            {
+                NoiseType.OpenSimplex2 => FractalKernel.Sample3OpenSimplex2Scalar(_seed, x, y, z),
+                NoiseType.Perlin => FractalKernel.Sample3PerlinScalar(_seed, x, y, z),
+                NoiseType.Value => FractalKernel.Sample3ValueScalar(_seed, x, y, z),
+                NoiseType.ValueCubic => FractalKernel.Sample3ValueCubicScalar(_seed, x, y, z),
+                NoiseType.Cellular => CellularKernel.Sample3<ScalarOps, float, int>(
+                    _seed, x, y, z, _cellularDistanceFunction, _cellularReturnType, _cellularJitter),
+                _ => 0f,
+            };
+        }
+
         KernelConfig kernel = BuildKernelConfig();
         FractalConfig fractal = BuildFractalConfig();
 
