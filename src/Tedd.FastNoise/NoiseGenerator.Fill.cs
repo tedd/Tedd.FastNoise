@@ -241,6 +241,18 @@ public sealed partial class NoiseGenerator
                 Length = destination.Length,
             };
 
+            // Partition 3D regular-grid fills by Y-bands (each worker owns [firstY, yCount) across ALL Z slices)
+            // whenever each Y-row is >= 64 B (Width >= 16, zero false sharing) and Height >= 16, so every
+            // worker amortizes 3D Z-slabs across the full volume depth instead of recomputing Z planes per row.
+            if (plan.Wide
+                && region.Width >= 16
+                && region.Height >= 16
+                && GridFillRowCache.SupportsBands3(kernel, fractal, region, octaves))
+            {
+                RowScheduler.Run(destination, region.Height, true, workUnits, &ExecuteWideBands3, null, (nint)(&state));
+                return;
+            }
+
             delegate*<object?, nint, int, int, void> cb = plan.Wide ? &ExecuteWideRows3 : &ExecuteScalarRows3;
             RowScheduler.Run(destination, totalRows, true, workUnits, cb, null, (nint)(&state));
         }
@@ -302,6 +314,12 @@ public sealed partial class NoiseGenerator
     {
         ref Fill3State s = ref *(Fill3State*)statePtr;
         GridFill.Rows3<VectorOps, Vector<float>, Vector<int>>(s.Kernel, s.Fractal, s.Seed, s.Frequency, s.Region, s.Octaves, s.Fade, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteWideBands3(object? _, nint statePtr, int firstY, int yCount)
+    {
+        ref Fill3State s = ref *(Fill3State*)statePtr;
+        GridFillRowCache.FillBands3(s.Kernel, s.Fractal, s.Seed, s.Frequency, s.Region, s.Octaves, s.Fade, new Span<float>(s.Destination, s.Length), firstY, yCount);
     }
 
     private static unsafe void ExecuteScalarRows3(object? _, nint statePtr, int first, int count)

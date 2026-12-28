@@ -37,6 +37,73 @@ internal static unsafe class GridFillRowCache
     private const float CellularJitter2D = 0.43701595f;
     private const float CellularJitter3D = 0.39614353f;
     private const int MaxTileRows = 256;
+    private const int MaxZTile = 16;
+    private const int MaxBandTileY = 32;
+    private const int BandAccVecs = 512; // 512 * 32 B = 16 KiB contiguous L1D accumulator
+
+    /// <summary>True when a 3D fill can use Y-band + Z-slab cross-slice caching.</summary>
+    public static bool SupportsBands3(
+        in KernelConfig kernel,
+        in FractalConfig fractal,
+        in GridRegion3D region,
+        int octaves)
+    {
+        if (!Avx2.IsSupported || Vector<float>.Count != 8 || region.Width < 8 || region.Depth < 2)
+        {
+            return false;
+        }
+
+        if (kernel.Transform3D != TransformType3D.None)
+        {
+            return false;
+        }
+
+        if (fractal.Type != FractalType.None && octaves > 1 && fractal.WeightedStrength != 0f)
+        {
+            return false;
+        }
+
+        return kernel.NoiseType is NoiseType.Value or NoiseType.ValueCubic or NoiseType.Perlin or NoiseType.Cellular;
+    }
+
+    /// <summary>
+    /// Fills a Y-band <c>[firstY, firstY + yCount)</c> across every Z slice <c>0..region.Depth-1</c>,
+    /// amortizing 3D lattice hashes, X/Y interpolation planes, and Cellular cell lookups across all Z
+    /// slices that share the same integer Z cell.
+    /// </summary>
+    public static void FillBands3(
+        in KernelConfig kernel,
+        in FractalConfig fractal,
+        int seed,
+        float frequency,
+        in GridRegion3D region,
+        int octaves,
+        float lastOctaveFade,
+        Span<float> destination,
+        int firstY,
+        int yCount)
+    {
+        if (yCount <= 0)
+        {
+            return;
+        }
+
+        switch (kernel.NoiseType)
+        {
+            case NoiseType.Value:
+                FillValue3DBands(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstY, yCount);
+                break;
+            case NoiseType.ValueCubic:
+                FillValueCubic3DBands(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstY, yCount);
+                break;
+            case NoiseType.Perlin:
+                FillPerlin3DBands(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstY, yCount);
+                break;
+            case NoiseType.Cellular:
+                FillCellular3DBands(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstY, yCount);
+                break;
+        }
+    }
 
     /// <summary>Attempts to fill 2D rows using the AVX2 row-cached grid path.</summary>
     public static bool TryRows2(
@@ -108,6 +175,28 @@ internal static unsafe class GridFillRowCache
         if (fractal.Type != FractalType.None && octaves > 1 && fractal.WeightedStrength != 0f)
         {
             return false;
+        }
+
+        // Whole-volume sequential/slab calls with depth >= 2 route directly through Y-band + Z-slab caching.
+        if (firstRow == 0 && destRowBase == 0 && region.Depth >= 2 && rowCount == region.Height * region.Depth)
+        {
+            switch (kernel.NoiseType)
+            {
+                case NoiseType.Value:
+                    FillValue3DBands(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, 0, region.Height);
+                    return true;
+                case NoiseType.ValueCubic:
+                    FillValueCubic3DBands(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, 0, region.Height);
+                    return true;
+                case NoiseType.Perlin:
+                    FillPerlin3DBands(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, 0, region.Height);
+                    return true;
+                case NoiseType.Cellular:
+                    FillCellular3DBands(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, 0, region.Height);
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         switch (kernel.NoiseType)
@@ -209,6 +298,144 @@ internal static unsafe class GridFillRowCache
     {
         scalar = v.GetElement(0);
         return Avx2.MoveMask(Avx2.CompareEqual(v, Vector256.Create(scalar)).AsByte()) == -1;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsAdjacentPairInt256(Vector256<int> v, out int lo)
+    {
+        lo = v.GetElement(0);
+        // Check if every lane is either lo or lo + 1 (or lo - 1 for negative step; handle lo = min).
+        int last = v.GetElement(7);
+        if (last < lo) lo = last;
+        Vector256<int> diff = Avx2.Subtract(v, Vector256.Create(lo));
+        return Avx2.MoveMask(Avx2.CompareEqual(Avx2.AndNot(Vector256.Create(1), diff), Vector256<int>.Zero).AsByte()) == -1;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AccumulateBandVec(
+        Vector256<float>* accSlot,
+        Vector256<float> noise,
+        FractalType fractalType,
+        bool isSingle,
+        int octave,
+        float octAmp,
+        float lastOctaveFade,
+        float pingPongStrength)
+    {
+        if (isSingle)
+        {
+            Vector256<float> value = noise;
+            if (fractalType != FractalType.None)
+            {
+                Vector256<float> vAmp = Vector256.Create(octAmp);
+                if (fractalType == FractalType.Ridged)
+                {
+                    Vector256<float> absN = Vector256.Abs(value);
+                    value = Avx.Multiply(Avx.Add(Avx.Multiply(absN, Vector256.Create(-2f)), Vector256.Create(1f)), vAmp);
+                }
+                else if (fractalType == FractalType.PingPong)
+                {
+                    Vector256<float> folded = PingPong256(Avx.Multiply(Avx.Add(value, Vector256.Create(1f)), Vector256.Create(pingPongStrength)));
+                    value = Avx.Multiply(Avx.Multiply(Avx.Subtract(folded, Vector256.Create(0.5f)), Vector256.Create(2f)), vAmp);
+                }
+                else
+                {
+                    value = Avx.Multiply(value, vAmp);
+                }
+            }
+
+            if (lastOctaveFade != 1f)
+            {
+                value = Avx.Multiply(value, Vector256.Create(lastOctaveFade));
+            }
+
+            *accSlot = value;
+            return;
+        }
+
+        Vector256<float> term;
+        Vector256<float> ampVec = Vector256.Create(octAmp);
+        if (fractalType == FractalType.Ridged)
+        {
+            Vector256<float> absN = Vector256.Abs(noise);
+            term = Avx.Multiply(Avx.Add(Avx.Multiply(absN, Vector256.Create(-2f)), Vector256.Create(1f)), ampVec);
+        }
+        else if (fractalType == FractalType.PingPong)
+        {
+            Vector256<float> folded = PingPong256(Avx.Multiply(Avx.Add(noise, Vector256.Create(1f)), Vector256.Create(pingPongStrength)));
+            term = Avx.Multiply(Avx.Multiply(Avx.Subtract(folded, Vector256.Create(0.5f)), Vector256.Create(2f)), ampVec);
+        }
+        else
+        {
+            term = Avx.Multiply(noise, ampVec);
+        }
+
+        *accSlot = octave == 0
+            ? Avx.Add(Vector256<float>.Zero, term)
+            : Avx.Add(*accSlot, term);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void FlushBandAcc(
+        Vector256<float>* accVecs,
+        ref float dstRef,
+        int zTile,
+        int zTileLen,
+        int yTile,
+        int tileY,
+        int colBase,
+        int stripVecs,
+        int width,
+        int planeStride)
+    {
+        for (int kz = 0; kz < zTileLen; kz++)
+        {
+            int zBase = ((zTile + kz) * planeStride) + colBase;
+            for (int r = 0; r < tileY; r++)
+            {
+                int rowBase = zBase + ((yTile + r) * width);
+                int rvBase = r * stripVecs;
+                for (int v = 0; v < stripVecs; v++)
+                {
+                    accVecs[((rvBase + v) * zTileLen) + kz].StoreUnsafe(ref dstRef, (nuint)(uint)(rowBase + (v << 3)));
+                }
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FillTailBands3(
+        in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
+        in GridRegion3D region, int octaves, float lastOctaveFade,
+        Span<float> destination, int firstY, int yCount, int vecWidth)
+    {
+        int width = region.Width;
+        int height = region.Height;
+        int depth = region.Depth;
+        float step = region.Step;
+        float originX = region.OriginX;
+        float originY = region.OriginY;
+        float originZ = region.OriginZ;
+        int endY = firstY + yCount;
+
+        for (int z = 0; z < depth; z++)
+        {
+            float worldZ = originZ + (z * step);
+            int zBase = z * height * width;
+            for (int y = firstY; y < endY; y++)
+            {
+                float worldY = originY + (y * step);
+                int rowStart = zBase + (y * width);
+                for (int col = vecWidth; col < width; col++)
+                {
+                    float x = originX + (col * step);
+                    float fy = worldY;
+                    float fz = worldZ;
+                    NoisePipeline.Transform3<ScalarOps, float, int>(kernel.Transform3D, frequency, ref x, ref fy, ref fz);
+                    destination[rowStart + col] = FractalKernel.Fractal3<ScalarOps, float, int>(kernel, fractal, seed, x, fy, fz, octaves, lastOctaveFade);
+                }
+            }
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -369,6 +596,7 @@ internal static unsafe class GridFillRowCache
     // =========================================================================
 
     [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void FillValue2D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, float lastOctaveFade,
@@ -715,6 +943,7 @@ internal static unsafe class GridFillRowCache
     // =========================================================================
 
     [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void FillValueCubic2D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, float lastOctaveFade,
@@ -1129,7 +1358,7 @@ internal static unsafe class GridFillRowCache
             xs, xs2, xs3);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void FillCubicPlane(
         Vector256<float>* rSlot, Vector256<float>* cSlot,
         int sz, int y0p, int y1p, int y2p, int y3p,
@@ -1149,7 +1378,7 @@ internal static unsafe class GridFillRowCache
         cSlot[3] = b;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void SlideCubicPlane(
         Vector256<float>* rSlot, Vector256<float>* cSlot,
         int sy3z, Vector256<int> x1Vec, int x1Scalar, bool isUniform,
@@ -1183,6 +1412,7 @@ internal static unsafe class GridFillRowCache
     // =========================================================================
 
     [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void FillPerlin2D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, float lastOctaveFade,
@@ -1680,23 +1910,48 @@ internal static unsafe class GridFillRowCache
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void FillPerlin3CornerVec(
-        int* codesPtr, int syz, Vector256<int> xp, Vector256<float> xd, float zd, Vector256<float>* dst)
+        int* _, int syz, Vector256<int> xp, Vector256<float> xd, float zd, Vector256<float>* dst)
+    {
+        DecodePerlin3CornerNibble(syz, xp, xd, out Vector256<float> xTerm, out Vector256<float> yg, out Vector256<float> zg);
+        dst[0] = xTerm;
+        dst[1] = yg;
+        dst[2] = Avx.Add(Avx.Multiply(Vector256.Create(zd), zg), Vector256<float>.Zero);
+    }
+
+    /// <summary>
+    /// Gather-free AVX2 3D Perlin gradient component decoder using the exact 4-bit register-packed
+    /// nibble table from <see cref="Hashing.GradCoord3Avx2"/> (zero memory traffic).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void DecodePerlin3CornerNibble(
+        int syz, Vector256<int> xp, Vector256<float> xd,
+        out Vector256<float> xTerm, out Vector256<float> yg, out Vector256<float> zg)
     {
         Vector256<int> h = Avx2.MultiplyLow(Avx2.Xor(Vector256.Create(syz), xp), Vector256.Create(Mixer));
         h = Avx2.Xor(h, Avx2.ShiftRightArithmetic(h, 15));
-        Vector256<int> idx = Avx2.And(Avx2.ShiftRightLogical(h, 2), Vector256.Create(63));
-        Vector256<int> code = Avx2.GatherVector256(codesPtr, idx, 4);
-        Vector256<int> zeroAxis = Avx2.And(code, Vector256.Create(3));
+        Vector256<int> idx = Avx2.ShiftRightLogical(h, 2);
+
+        Vector256<uint> words = Vector256.Create(
+            0xC04C04C0u, 0xD15D15D1u, 0xE26E26E2u, 0xF37F37F3u,
+            0xC4C04C04u, 0x15D15D15u, 0xD6E26E26u, 0x37F37F37u);
+        Vector256<uint> selected = Avx2.PermuteVar8x32(words.AsInt32(), idx).AsUInt32();
+        Vector256<uint> shift = (Avx2.ShiftRightLogical(idx, 1) & Vector256.Create(28)).AsUInt32();
+        Vector256<int> code = Avx2.ShiftRightLogicalVariable(selected, shift).AsInt32();
+
+        Vector256<float> zero = Vector256<float>.Zero;
+        Vector256<float> one = Vector256.Create(1f);
         Vector256<int> signMask = Vector256.Create(unchecked((int)0x8000_0000));
+        Vector256<float> sign0 = Avx2.ShiftLeftLogical(code, 31).AsSingle();
+        Vector256<float> sign1 = Avx2.And(Avx2.ShiftLeftLogical(code, 30), signMask).AsSingle();
+        Vector256<float> bit2 = Avx2.ShiftLeftLogical(code, 29).AsSingle();
+        Vector256<float> bit3 = Avx2.ShiftLeftLogical(code, 28).AsSingle();
 
-        Vector256<float> xSign = Avx2.And(Avx2.ShiftLeftLogical(code, 29), signMask).AsSingle();
-        Vector256<float> ySign = Avx2.And(Avx2.ShiftLeftLogical(code, 28), signMask).AsSingle();
-        Vector256<float> zSign = Avx2.And(Avx2.ShiftLeftLogical(code, 27), signMask).AsSingle();
-
-        dst[0] = Avx.AndNot(Avx2.CompareEqual(zeroAxis, Vector256<int>.Zero).AsSingle(), Avx.Xor(xd, xSign));
-        dst[1] = Avx.AndNot(Avx2.CompareEqual(zeroAxis, Vector256.Create(1)).AsSingle(), Avx.Xor(Vector256.Create(1f), ySign));
-        Vector256<float> zTerm = Avx.AndNot(Avx2.CompareEqual(zeroAxis, Vector256.Create(2)).AsSingle(), Avx.Xor(Vector256.Create(zd), zSign));
-        dst[2] = Avx.Add(zTerm, Vector256<float>.Zero);
+        // bit2 == 1 -> gx = ±1 (sign0); bit2 == 0 -> gx = 0
+        xTerm = Avx.BlendVariable(zero, Avx.Xor(xd, sign0), bit2);
+        // bit3 == 1 -> gy = ±1 (sign1); bit3 == 0 && bit2 == 0 -> gy = ±1 (sign0); else 0
+        yg = Avx.BlendVariable(Avx.BlendVariable(Avx.Xor(one, sign0), zero, bit2), Avx.Xor(one, sign1), bit3);
+        // bit3 == 0 -> gz = ±1 (sign1); bit3 == 1 -> gz = 0
+        zg = Avx.BlendVariable(Avx.Xor(one, sign1), zero, bit3);
     }
 
     // =========================================================================
@@ -1704,6 +1959,7 @@ internal static unsafe class GridFillRowCache
     // =========================================================================
 
     [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void FillCellular2D(
         in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
         in GridRegion2D region, int octaves, float lastOctaveFade,
@@ -1887,7 +2143,7 @@ internal static unsafe class GridFillRowCache
 
         if (distFunc != CellularDistanceFunction.Manhattan && distFunc != CellularDistanceFunction.Hybrid)
         {
-            // Fast path: Euclidean / EuclideanSq
+            // Fast path: Euclidean / EuclideanSq (branchless 9-cell loop beats branching on 9 cells; JIT-13).
             if (!needsDist1 && !needsHash)
             {
                 for (int i = 0; i < 9; i += 3)
@@ -2334,7 +2590,7 @@ internal static unsafe class GridFillRowCache
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     [SkipLocalsInit]
     private static void FillCellular2DStraddling(
         ref float dstRef, ref float rand2Ref, int width, int tileRow, int tileRows, int colOff, float* yBuf,
@@ -2381,6 +2637,12 @@ internal static unsafe class GridFillRowCache
 
         int cachedYr = 0;
         bool hasCache = false;
+        bool adjacentPair = IsAdjacentPairInt256(xrVec, out int xrLo);
+        Vector256<float> pairMask = adjacentPair ? Avx2.CompareEqual(xrVec, Vector256.Create(xrLo + 1)).AsSingle() : default;
+        int sx0 = octSeed ^ unchecked((xrLo - 1) * Hashing.PrimeX);
+        int sx1 = octSeed ^ unchecked(xrLo * Hashing.PrimeX);
+        int sx2 = octSeed ^ unchecked((xrLo + 1) * Hashing.PrimeX);
+        int sx3 = octSeed ^ unchecked((xrLo + 2) * Hashing.PrimeX);
 
         for (int r = 0; r < tileRows; r++)
         {
@@ -2391,33 +2653,86 @@ internal static unsafe class GridFillRowCache
             {
                 int yPrimedBase = unchecked((yr - 1) * Hashing.PrimeY);
                 bool slideY = hasCache && yr == cachedYr + 1;
-                for (int xo = 0; xo < 3; xo++)
+                if (adjacentPair)
                 {
-                    int b = xo * 3;
-                    Vector256<int> sx = Avx2.Xor(Vector256.Create(octSeed), xo == 0 ? xp0 : (xo == 1 ? xp1 : xp2));
-                    Vector256<float> vxb = xo == 0 ? vxBase0 : (xo == 1 ? vxBase1 : vxBase2);
                     int yoStart = 0;
                     int yp = yPrimedBase;
                     if (slideY)
                     {
-                        vx2Cache[b + 0] = vx2Cache[b + 1]; vx2Cache[b + 1] = vx2Cache[b + 2];
-                        ryCache[b + 0] = ryCache[b + 1]; ryCache[b + 1] = ryCache[b + 2];
-                        hashCache[b + 0] = hashCache[b + 1]; hashCache[b + 1] = hashCache[b + 2];
+                        for (int xo = 0; xo < 9; xo += 3)
+                        {
+                            vx2Cache[xo + 0] = vx2Cache[xo + 1]; vx2Cache[xo + 1] = vx2Cache[xo + 2];
+                            ryCache[xo + 0] = ryCache[xo + 1]; ryCache[xo + 1] = ryCache[xo + 2];
+                            hashCache[xo + 0] = hashCache[xo + 1]; hashCache[xo + 1] = hashCache[xo + 2];
+                        }
                         yoStart = 2;
                         yp = unchecked(yPrimedBase + (Hashing.PrimeY * 2));
                     }
 
                     for (int yo = yoStart; yo < 3; yo++)
                     {
-                        Vector256<int> h = Avx2.MultiplyLow(Avx2.Xor(sx, Vector256.Create(yp)), vMix);
-                        Vector256<int> ti = Avx2.And(h, vMask);
-                        Vector256<float> rx = Avx.Multiply(Avx2.GatherVector256(rand2Ptr, ti, 4), vJit);
-                        Vector256<float> ry = Avx.Multiply(Avx2.GatherVector256(rand2Ptr, Avx2.Or(ti, one), 4), vJit);
-                        Vector256<float> vecX = Avx.Add(vxb, rx);
-                        vx2Cache[b + yo] = Avx.Multiply(vecX, vecX);
-                        ryCache[b + yo] = ry;
-                        hashCache[b + yo] = h;
+                        // Zero-gather 4-plane scalar hash + 1-cycle VBLENDVPS for adjacent xr pair!
+                        int h0 = unchecked((sx0 ^ yp) * Mixer); int t0 = h0 & (255 << 1);
+                        float rx0 = Unsafe.Add(ref rand2Ref, (nint)(uint)t0) * jitter;
+                        float ry0 = Unsafe.Add(ref rand2Ref, (nint)(uint)(t0 | 1)) * jitter;
+                        int h1 = unchecked((sx1 ^ yp) * Mixer); int t1 = h1 & (255 << 1);
+                        float rx1 = Unsafe.Add(ref rand2Ref, (nint)(uint)t1) * jitter;
+                        float ry1 = Unsafe.Add(ref rand2Ref, (nint)(uint)(t1 | 1)) * jitter;
+                        int h2 = unchecked((sx2 ^ yp) * Mixer); int t2 = h2 & (255 << 1);
+                        float rx2 = Unsafe.Add(ref rand2Ref, (nint)(uint)t2) * jitter;
+                        float ry2 = Unsafe.Add(ref rand2Ref, (nint)(uint)(t2 | 1)) * jitter;
+                        int h3 = unchecked((sx3 ^ yp) * Mixer); int t3 = h3 & (255 << 1);
+                        float rx3 = Unsafe.Add(ref rand2Ref, (nint)(uint)t3) * jitter;
+                        float ry3 = Unsafe.Add(ref rand2Ref, (nint)(uint)(t3 | 1)) * jitter;
+
+                        Vector256<float> vx0 = Avx.Add(vxBase0, Avx.BlendVariable(Vector256.Create(rx0), Vector256.Create(rx1), pairMask));
+                        vx2Cache[0 + yo] = Avx.Multiply(vx0, vx0);
+                        ryCache[0 + yo] = Avx.BlendVariable(Vector256.Create(ry0), Vector256.Create(ry1), pairMask);
+                        hashCache[0 + yo] = Avx.BlendVariable(Vector256.Create(h0).AsSingle(), Vector256.Create(h1).AsSingle(), pairMask).AsInt32();
+
+                        Vector256<float> vx1 = Avx.Add(vxBase1, Avx.BlendVariable(Vector256.Create(rx1), Vector256.Create(rx2), pairMask));
+                        vx2Cache[3 + yo] = Avx.Multiply(vx1, vx1);
+                        ryCache[3 + yo] = Avx.BlendVariable(Vector256.Create(ry1), Vector256.Create(ry2), pairMask);
+                        hashCache[3 + yo] = Avx.BlendVariable(Vector256.Create(h1).AsSingle(), Vector256.Create(h2).AsSingle(), pairMask).AsInt32();
+
+                        Vector256<float> vx2 = Avx.Add(vxBase2, Avx.BlendVariable(Vector256.Create(rx2), Vector256.Create(rx3), pairMask));
+                        vx2Cache[6 + yo] = Avx.Multiply(vx2, vx2);
+                        ryCache[6 + yo] = Avx.BlendVariable(Vector256.Create(ry2), Vector256.Create(ry3), pairMask);
+                        hashCache[6 + yo] = Avx.BlendVariable(Vector256.Create(h2).AsSingle(), Vector256.Create(h3).AsSingle(), pairMask).AsInt32();
+
                         yp = unchecked(yp + Hashing.PrimeY);
+                    }
+                }
+                else
+                {
+                    for (int xo = 0; xo < 3; xo++)
+                    {
+                        int b = xo * 3;
+                        Vector256<int> sx = Avx2.Xor(Vector256.Create(octSeed), xo == 0 ? xp0 : (xo == 1 ? xp1 : xp2));
+                        Vector256<float> vxb = xo == 0 ? vxBase0 : (xo == 1 ? vxBase1 : vxBase2);
+                        int yoStart = 0;
+                        int yp = yPrimedBase;
+                        if (slideY)
+                        {
+                            vx2Cache[b + 0] = vx2Cache[b + 1]; vx2Cache[b + 1] = vx2Cache[b + 2];
+                            ryCache[b + 0] = ryCache[b + 1]; ryCache[b + 1] = ryCache[b + 2];
+                            hashCache[b + 0] = hashCache[b + 1]; hashCache[b + 1] = hashCache[b + 2];
+                            yoStart = 2;
+                            yp = unchecked(yPrimedBase + (Hashing.PrimeY * 2));
+                        }
+
+                        for (int yo = yoStart; yo < 3; yo++)
+                        {
+                            Vector256<int> h = Avx2.MultiplyLow(Avx2.Xor(sx, Vector256.Create(yp)), vMix);
+                            Vector256<int> ti = Avx2.And(h, vMask);
+                            Vector256<float> rx = Avx.Multiply(Avx2.GatherVector256(rand2Ptr, ti, 4), vJit);
+                            Vector256<float> ry = Avx.Multiply(Avx2.GatherVector256(rand2Ptr, Avx2.Or(ti, one), 4), vJit);
+                            Vector256<float> vecX = Avx.Add(vxb, rx);
+                            vx2Cache[b + yo] = Avx.Multiply(vecX, vecX);
+                            ryCache[b + yo] = ry;
+                            hashCache[b + yo] = h;
+                            yp = unchecked(yp + Hashing.PrimeY);
+                        }
                     }
                 }
                 cachedYr = yr;
@@ -2658,5 +2973,1518 @@ internal static unsafe class GridFillRowCache
             CellularReturnType.Distance2Div => Avx.Subtract(Avx.Divide(distance0, distance1), one),
             _ => Vector256<float>.Zero,
         };
+    }
+
+    // =========================================================================
+    // 5. 3D Y-BAND + Z-SLAB CROSS-SLICE CACHED KERNELS (Value, ValueCubic, Perlin, Cellular)
+    // =========================================================================
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void FillValue3DBands(
+        in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
+        in GridRegion3D region, int octaves, float lastOctaveFade,
+        Span<float> destination, int firstY, int yCount)
+    {
+        const int MaxStripVecs = 4;
+        int width = region.Width;
+        int height = region.Height;
+        int depth = region.Depth;
+        int planeStride = height * width;
+        int vecWidth = width & ~7;
+        float step = region.Step;
+        float originX = region.OriginX;
+        float originY = region.OriginY;
+        float originZ = region.OriginZ;
+        bool isSingle = fractal.Type == FractalType.None || octaves <= 1;
+        int actualOctaves = isSingle ? 1 : octaves;
+        int lastOctave = actualOctaves - 1;
+        FractalType fType = fractal.Type;
+        float lacunarity = fractal.Lacunarity;
+        float gain = fractal.Gain;
+        float ppStr = fractal.PingPongStrength;
+        Vector256<float> vFreq = Vector256.Create(frequency);
+        Vector256<float> vLac = Vector256.Create(lacunarity);
+        Vector256<float> stepOffsets = BuildStepOffsets(step);
+        ref float dstRef = ref MemoryMarshal.GetReference(destination);
+
+        float* yBuf = stackalloc float[MaxBandTileY];
+        float* zBuf = stackalloc float[MaxZTile];
+        int* zCellBuf = stackalloc int[MaxZTile];
+        float* zsBuf = stackalloc float[MaxZTile];
+        Vector256<float>* xBuf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<int>* x0Buf = stackalloc Vector256<int>[MaxStripVecs];
+        int* x0ScalarBuf = stackalloc int[MaxStripVecs];
+        Vector256<float>* xsBuf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* xf00Buf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* xf10Buf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* xf01Buf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* xf11Buf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* accVecs = stackalloc Vector256<float>[BandAccVecs];
+
+        int endY = firstY + yCount;
+        for (int zTile = 0; zTile < depth; zTile += MaxZTile)
+        {
+            int zTileLen = Math.Min(MaxZTile, depth - zTile);
+            for (int colBase = 0; colBase < vecWidth; colBase += MaxStripVecs * 8)
+            {
+                int stripVecs = Math.Min(MaxStripVecs, (vecWidth - colBase) >> 3);
+                int tileYCap = Math.Clamp(BandAccVecs / (zTileLen * stripVecs), 1, MaxBandTileY);
+
+                for (int yTile = firstY; yTile < endY; yTile += tileYCap)
+                {
+                    int tileY = Math.Min(tileYCap, endY - yTile);
+
+                    for (int r = 0; r < tileY; r++)
+                        yBuf[r] = (originY + ((yTile + r) * step)) * frequency;
+                    for (int kz = 0; kz < zTileLen; kz++)
+                        zBuf[kz] = (originZ + ((zTile + kz) * step)) * frequency;
+                    for (int v = 0; v < stripVecs; v++)
+                    {
+                        int col = colBase + (v << 3);
+                        xBuf[v] = Avx.Multiply(Avx.Add(Vector256.Create(originX + (col * step)), stepOffsets), vFreq);
+                    }
+
+                    float amp = fractal.Bounding;
+                    int octSeed = seed;
+
+                    for (int octave = 0; octave < actualOctaves; octave++)
+                    {
+                        float octAmp = (!isSingle && lastOctaveFade != 1f && octave == lastOctave) ? amp * lastOctaveFade : amp;
+
+                        uint uniformMask = 0;
+                        for (int v = 0; v < stripVecs; v++)
+                        {
+                            Vector256<float> vx = xBuf[v];
+                            Vector256<int> x0 = FastFloor256(vx);
+                            x0Buf[v] = x0;
+                            xsBuf[v] = InterpHermite256(Avx.Subtract(vx, Avx.ConvertToVector256Single(x0)));
+                            if (IsUniformInt256(x0, out int xs0))
+                            {
+                                uniformMask |= 1u << v;
+                                x0ScalarBuf[v] = xs0;
+                            }
+                        }
+
+                        for (int kz = 0; kz < zTileLen; kz++)
+                        {
+                            float zk = zBuf[kz];
+                            int z0 = FastFloorScalar(zk);
+                            zCellBuf[kz] = z0;
+                            zsBuf[kz] = InterpHermiteScalar(zk - z0);
+                        }
+
+                        for (int zkIdx = 0; zkIdx < zTileLen;)
+                        {
+                            int z0 = zCellBuf[zkIdx];
+                            int zRunEnd = zkIdx + 1;
+                            while (zRunEnd < zTileLen && zCellBuf[zRunEnd] == z0) zRunEnd++;
+
+                            int z0p = unchecked(z0 * Hashing.PrimeZ);
+                            int sz0 = octSeed ^ z0p;
+                            int sz1 = octSeed ^ unchecked(z0p + Hashing.PrimeZ);
+                            int cachedY0 = 0;
+                            bool hasCache = false;
+
+                            for (int r = 0; r < tileY; r++)
+                            {
+                                float yk = yBuf[r];
+                                int y0 = FastFloorScalar(yk);
+                                Vector256<float> vYs = Vector256.Create(InterpHermiteScalar(yk - y0));
+
+                                if (!hasCache || y0 != cachedY0)
+                                {
+                                    int y0p = unchecked(y0 * Hashing.PrimeY);
+                                    int y1p = unchecked(y0p + Hashing.PrimeY);
+                                    if (hasCache && y0 == cachedY0 + 1)
+                                    {
+                                        int sy1z0 = sz0 ^ y1p;
+                                        int sy1z1 = sz1 ^ y1p;
+                                        for (int v = 0; v < stripVecs; v++)
+                                        {
+                                            bool uni = (uniformMask & (1u << v)) != 0;
+                                            xf00Buf[v] = xf10Buf[v];
+                                            xf01Buf[v] = xf11Buf[v];
+                                            xf10Buf[v] = EvalValueRow(sy1z0, x0Buf[v], x0ScalarBuf[v], uni, xsBuf[v]);
+                                            xf11Buf[v] = EvalValueRow(sy1z1, x0Buf[v], x0ScalarBuf[v], uni, xsBuf[v]);
+                                        }
+                                    }
+                                    else
+                                    {
+                                        int sy0z0 = sz0 ^ y0p;
+                                        int sy1z0 = sz0 ^ y1p;
+                                        int sy0z1 = sz1 ^ y0p;
+                                        int sy1z1 = sz1 ^ y1p;
+                                        for (int v = 0; v < stripVecs; v++)
+                                        {
+                                            bool uni = (uniformMask & (1u << v)) != 0;
+                                            xf00Buf[v] = EvalValueRow(sy0z0, x0Buf[v], x0ScalarBuf[v], uni, xsBuf[v]);
+                                            xf10Buf[v] = EvalValueRow(sy1z0, x0Buf[v], x0ScalarBuf[v], uni, xsBuf[v]);
+                                            xf01Buf[v] = EvalValueRow(sy0z1, x0Buf[v], x0ScalarBuf[v], uni, xsBuf[v]);
+                                            xf11Buf[v] = EvalValueRow(sy1z1, x0Buf[v], x0ScalarBuf[v], uni, xsBuf[v]);
+                                        }
+                                    }
+
+                                    cachedY0 = y0;
+                                    hasCache = true;
+                                }
+
+                                int rvBase = r * stripVecs;
+                                for (int v = 0; v < stripVecs; v++)
+                                {
+                                    Vector256<float> yf0 = Lerp256(xf00Buf[v], xf10Buf[v], vYs);
+                                    Vector256<float> yf1 = Lerp256(xf01Buf[v], xf11Buf[v], vYs);
+                                    Vector256<float>* accPtr = accVecs + ((rvBase + v) * zTileLen);
+
+                                    for (int kz = zkIdx; kz < zRunEnd; kz++)
+                                    {
+                                        Vector256<float> val = Lerp256(yf0, yf1, Vector256.Create(zsBuf[kz]));
+                                        AccumulateBandVec(accPtr + kz, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                                    }
+                                }
+                            }
+
+                            zkIdx = zRunEnd;
+                        }
+
+                        if (octave < lastOctave)
+                        {
+                            octSeed++;
+                            amp *= gain;
+                            for (int r = 0; r < tileY; r++) yBuf[r] *= lacunarity;
+                            for (int kz = 0; kz < zTileLen; kz++) zBuf[kz] *= lacunarity;
+                            for (int v = 0; v < stripVecs; v++) xBuf[v] = Avx.Multiply(xBuf[v], vLac);
+                        }
+                    }
+
+                    FlushBandAcc(accVecs, ref dstRef, zTile, zTileLen, yTile, tileY, colBase, stripVecs, width, planeStride);
+                }
+            }
+        }
+
+        if (vecWidth < width)
+        {
+            FillTailBands3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstY, yCount, vecWidth);
+        }
+    }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void FillValueCubic3DBands(
+        in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
+        in GridRegion3D region, int octaves, float lastOctaveFade,
+        Span<float> destination, int firstY, int yCount)
+    {
+        const int MaxStripVecs = 4;
+        int width = region.Width;
+        int height = region.Height;
+        int depth = region.Depth;
+        int planeStride = height * width;
+        int vecWidth = width & ~7;
+        float step = region.Step;
+        float originX = region.OriginX;
+        float originY = region.OriginY;
+        float originZ = region.OriginZ;
+        bool isSingle = fractal.Type == FractalType.None || octaves <= 1;
+        int actualOctaves = isSingle ? 1 : octaves;
+        int lastOctave = actualOctaves - 1;
+        FractalType fType = fractal.Type;
+        float lacunarity = fractal.Lacunarity;
+        float gain = fractal.Gain;
+        float ppStr = fractal.PingPongStrength;
+        Vector256<float> vFreq = Vector256.Create(frequency);
+        Vector256<float> vLac = Vector256.Create(lacunarity);
+        Vector256<float> vScale = Vector256.Create(ValueCubicScale3D);
+        Vector256<float> stepOffsets = BuildStepOffsets(step);
+        ref float dstRef = ref MemoryMarshal.GetReference(destination);
+
+        float* yBuf = stackalloc float[MaxBandTileY];
+        float* zBuf = stackalloc float[MaxZTile];
+        int* zCellBuf = stackalloc int[MaxZTile];
+        float* zsBuf = stackalloc float[MaxZTile];
+        float* zs2Buf = stackalloc float[MaxZTile];
+        float* zs3Buf = stackalloc float[MaxZTile];
+        Vector256<float>* xBuf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<int>* x1Buf = stackalloc Vector256<int>[MaxStripVecs];
+        int* x1ScalarBuf = stackalloc int[MaxStripVecs];
+        Vector256<float>* xsBuf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* xs2Buf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* xs3Buf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* rBuf = stackalloc Vector256<float>[MaxStripVecs * 16];
+        Vector256<float>* coeffBuf = stackalloc Vector256<float>[MaxStripVecs * 16];
+        Vector256<float>* accVecs = stackalloc Vector256<float>[BandAccVecs];
+
+        int endY = firstY + yCount;
+        for (int zTile = 0; zTile < depth; zTile += MaxZTile)
+        {
+            int zTileLen = Math.Min(MaxZTile, depth - zTile);
+            for (int colBase = 0; colBase < vecWidth; colBase += MaxStripVecs * 8)
+            {
+                int stripVecs = Math.Min(MaxStripVecs, (vecWidth - colBase) >> 3);
+                int tileYCap = Math.Clamp(BandAccVecs / (zTileLen * stripVecs), 1, MaxBandTileY);
+
+                for (int yTile = firstY; yTile < endY; yTile += tileYCap)
+                {
+                    int tileY = Math.Min(tileYCap, endY - yTile);
+
+                    for (int r = 0; r < tileY; r++)
+                        yBuf[r] = (originY + ((yTile + r) * step)) * frequency;
+                    for (int kz = 0; kz < zTileLen; kz++)
+                        zBuf[kz] = (originZ + ((zTile + kz) * step)) * frequency;
+                    for (int v = 0; v < stripVecs; v++)
+                    {
+                        int col = colBase + (v << 3);
+                        xBuf[v] = Avx.Multiply(Avx.Add(Vector256.Create(originX + (col * step)), stepOffsets), vFreq);
+                    }
+
+                    float amp = fractal.Bounding;
+                    int octSeed = seed;
+
+                    for (int octave = 0; octave < actualOctaves; octave++)
+                    {
+                        float octAmp = (!isSingle && lastOctaveFade != 1f && octave == lastOctave) ? amp * lastOctaveFade : amp;
+
+                        uint uniformMask = 0;
+                        for (int v = 0; v < stripVecs; v++)
+                        {
+                            Vector256<float> vx = xBuf[v];
+                            Vector256<int> x1 = FastFloor256(vx);
+                            x1Buf[v] = x1;
+                            Vector256<float> xs = Avx.Subtract(vx, Avx.ConvertToVector256Single(x1));
+                            Vector256<float> xs2 = Avx.Multiply(xs, xs);
+                            xsBuf[v] = xs;
+                            xs2Buf[v] = xs2;
+                            xs3Buf[v] = Avx.Multiply(xs2, xs);
+                            if (IsUniformInt256(x1, out int x1s))
+                            {
+                                uniformMask |= 1u << v;
+                                x1ScalarBuf[v] = x1s;
+                            }
+                        }
+
+                        for (int kz = 0; kz < zTileLen; kz++)
+                        {
+                            float zk = zBuf[kz];
+                            int z1 = FastFloorScalar(zk);
+                            float zs = zk - z1;
+                            float zs2 = zs * zs;
+                            zCellBuf[kz] = z1;
+                            zsBuf[kz] = zs;
+                            zs2Buf[kz] = zs2;
+                            zs3Buf[kz] = zs2 * zs;
+                        }
+
+                        for (int zkIdx = 0; zkIdx < zTileLen;)
+                        {
+                            int z1 = zCellBuf[zkIdx];
+                            int zRunEnd = zkIdx + 1;
+                            while (zRunEnd < zTileLen && zCellBuf[zRunEnd] == z1) zRunEnd++;
+
+                            int z1p = unchecked(z1 * Hashing.PrimeZ);
+                            int sz0 = octSeed ^ unchecked(z1p - Hashing.PrimeZ);
+                            int sz1 = octSeed ^ z1p;
+                            int sz2 = octSeed ^ unchecked(z1p + Hashing.PrimeZ);
+                            int sz3 = octSeed ^ unchecked(z1p + (Hashing.PrimeZ * 2));
+                            int cachedY1 = 0;
+                            bool hasCache = false;
+
+                            for (int r = 0; r < tileY; r++)
+                            {
+                                float yk = yBuf[r];
+                                int y1 = FastFloorScalar(yk);
+                                float ys = yk - y1;
+                                float ys2 = ys * ys;
+                                Vector256<float> vYs = Vector256.Create(ys);
+                                Vector256<float> vYs2 = Vector256.Create(ys2);
+                                Vector256<float> vYs3 = Vector256.Create(ys2 * ys);
+
+                                if (!hasCache || y1 != cachedY1)
+                                {
+                                    int y1p = unchecked(y1 * Hashing.PrimeY);
+                                    if (hasCache && y1 == cachedY1 + 1)
+                                    {
+                                        int y3p = unchecked(y1p + (Hashing.PrimeY * 2));
+                                        for (int v = 0; v < stripVecs; v++)
+                                        {
+                                            bool uni = (uniformMask & (1u << v)) != 0;
+                                            int vb = v * 16;
+                                            SlideCubicPlane(rBuf + vb + 0, coeffBuf + vb + 0, sz0 ^ y3p, x1Buf[v], x1ScalarBuf[v], uni, xsBuf[v], xs2Buf[v], xs3Buf[v]);
+                                            SlideCubicPlane(rBuf + vb + 4, coeffBuf + vb + 4, sz1 ^ y3p, x1Buf[v], x1ScalarBuf[v], uni, xsBuf[v], xs2Buf[v], xs3Buf[v]);
+                                            SlideCubicPlane(rBuf + vb + 8, coeffBuf + vb + 8, sz2 ^ y3p, x1Buf[v], x1ScalarBuf[v], uni, xsBuf[v], xs2Buf[v], xs3Buf[v]);
+                                            SlideCubicPlane(rBuf + vb + 12, coeffBuf + vb + 12, sz3 ^ y3p, x1Buf[v], x1ScalarBuf[v], uni, xsBuf[v], xs2Buf[v], xs3Buf[v]);
+                                        }
+                                    }
+                                    else
+                                    {
+                                        int y0p = unchecked(y1p - Hashing.PrimeY);
+                                        int y2p = unchecked(y1p + Hashing.PrimeY);
+                                        int y3p = unchecked(y1p + (Hashing.PrimeY * 2));
+                                        for (int v = 0; v < stripVecs; v++)
+                                        {
+                                            bool uni = (uniformMask & (1u << v)) != 0;
+                                            int vb = v * 16;
+                                            FillCubicPlane(rBuf + vb + 0, coeffBuf + vb + 0, sz0, y0p, y1p, y2p, y3p, x1Buf[v], x1ScalarBuf[v], uni, xsBuf[v], xs2Buf[v], xs3Buf[v]);
+                                            FillCubicPlane(rBuf + vb + 4, coeffBuf + vb + 4, sz1, y0p, y1p, y2p, y3p, x1Buf[v], x1ScalarBuf[v], uni, xsBuf[v], xs2Buf[v], xs3Buf[v]);
+                                            FillCubicPlane(rBuf + vb + 8, coeffBuf + vb + 8, sz2, y0p, y1p, y2p, y3p, x1Buf[v], x1ScalarBuf[v], uni, xsBuf[v], xs2Buf[v], xs3Buf[v]);
+                                            FillCubicPlane(rBuf + vb + 12, coeffBuf + vb + 12, sz3, y0p, y1p, y2p, y3p, x1Buf[v], x1ScalarBuf[v], uni, xsBuf[v], xs2Buf[v], xs3Buf[v]);
+                                        }
+                                    }
+
+                                    cachedY1 = y1;
+                                    hasCache = true;
+                                }
+
+                                int rvBase = r * stripVecs;
+                                for (int v = 0; v < stripVecs; v++)
+                                {
+                                    Vector256<float>* cb = coeffBuf + (v * 16);
+                                    Vector256<float> p0 = EvalCubicCoeffs(cb + 0, vYs, vYs2, vYs3);
+                                    Vector256<float> p1 = EvalCubicCoeffs(cb + 4, vYs, vYs2, vYs3);
+                                    Vector256<float> p2 = EvalCubicCoeffs(cb + 8, vYs, vYs2, vYs3);
+                                    Vector256<float> p3 = EvalCubicCoeffs(cb + 12, vYs, vYs2, vYs3);
+
+                                    // Precompute Z-cubic polynomial coefficients once across all Z slices in this z1 slab.
+                                    Vector256<float> ab = Avx.Subtract(p0, p1);
+                                    Vector256<float> zp = Avx.Subtract(Avx.Subtract(p3, p2), ab);
+                                    Vector256<float> zq = Avx.Subtract(ab, zp);
+                                    Vector256<float> zr = Avx.Subtract(p2, p0);
+                                    Vector256<float>* accPtr = accVecs + ((rvBase + v) * zTileLen);
+
+                                    for (int kz = zkIdx; kz < zRunEnd; kz++)
+                                    {
+                                        Vector256<float> sum = Avx.Multiply(Vector256.Create(zs3Buf[kz]), zp);
+                                        sum = Avx.Add(sum, Avx.Multiply(Vector256.Create(zs2Buf[kz]), zq));
+                                        sum = Avx.Add(sum, Avx.Multiply(Vector256.Create(zsBuf[kz]), zr));
+                                        Vector256<float> val = Avx.Multiply(Avx.Add(sum, p1), vScale);
+                                        AccumulateBandVec(accPtr + kz, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                                    }
+                                }
+                            }
+
+                            zkIdx = zRunEnd;
+                        }
+
+                        if (octave < lastOctave)
+                        {
+                            octSeed++;
+                            amp *= gain;
+                            for (int r = 0; r < tileY; r++) yBuf[r] *= lacunarity;
+                            for (int kz = 0; kz < zTileLen; kz++) zBuf[kz] *= lacunarity;
+                            for (int v = 0; v < stripVecs; v++) xBuf[v] = Avx.Multiply(xBuf[v], vLac);
+                        }
+                    }
+
+                    FlushBandAcc(accVecs, ref dstRef, zTile, zTileLen, yTile, tileY, colBase, stripVecs, width, planeStride);
+                }
+            }
+        }
+
+        if (vecWidth < width)
+        {
+            FillTailBands3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstY, yCount, vecWidth);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FillPerlin3SlabZFree(
+        ref float grad3Ref, int syz0, int syz1,
+        Vector256<int> x0Vec, int x0Scalar, bool isUniform,
+        Vector256<float> xd0, Vector256<float> xd1,
+        Vector256<float>* dst, float* zgScalarDst)
+    {
+        if (isUniform)
+        {
+            int xp0 = unchecked(x0Scalar * Hashing.PrimeX);
+            int xp1 = unchecked(xp0 + Hashing.PrimeX);
+            FillPerlin3CornerZFreeScalar(ref grad3Ref, syz0, xp0, xd0, dst + 0, zgScalarDst + 0);
+            FillPerlin3CornerZFreeScalar(ref grad3Ref, syz0, xp1, xd1, dst + 3, zgScalarDst + 1);
+            FillPerlin3CornerZFreeScalar(ref grad3Ref, syz1, xp0, xd0, dst + 6, zgScalarDst + 2);
+            FillPerlin3CornerZFreeScalar(ref grad3Ref, syz1, xp1, xd1, dst + 9, zgScalarDst + 3);
+            return;
+        }
+
+        Vector256<int> xp0v = Avx2.MultiplyLow(x0Vec, Vector256.Create(Hashing.PrimeX));
+        Vector256<int> xp1v = Avx2.Add(xp0v, Vector256.Create(Hashing.PrimeX));
+        DecodePerlin3CornerNibble(syz0, xp0v, xd0, out dst[0], out dst[1], out dst[2]);
+        DecodePerlin3CornerNibble(syz0, xp1v, xd1, out dst[3], out dst[4], out dst[5]);
+        DecodePerlin3CornerNibble(syz1, xp0v, xd0, out dst[6], out dst[7], out dst[8]);
+        DecodePerlin3CornerNibble(syz1, xp1v, xd1, out dst[9], out dst[10], out dst[11]);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void FillPerlin3CornerZFreeScalar(
+        ref float gRef, int syz, int xp, Vector256<float> xd, Vector256<float>* dst, float* zgScalarOut)
+    {
+        int h = unchecked((syz ^ xp) * Mixer);
+        h ^= h >> 15;
+        h &= 63 << 2;
+        float gx = Unsafe.Add(ref gRef, (nint)(uint)h);
+        float gy = Unsafe.Add(ref gRef, (nint)(uint)(h | 1));
+        float gz = Unsafe.Add(ref gRef, (nint)(uint)(h | 2));
+
+        Vector256<float> signMask = Vector256.Create(unchecked((int)0x8000_0000)).AsSingle();
+        dst[0] = gx == 0f ? Vector256<float>.Zero : (gx > 0f ? xd : Avx.Xor(xd, signMask));
+        dst[1] = Vector256.Create(gy);
+        *zgScalarOut = gz;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float ScaleZGradScalar(float gz, float zd)
+        => (gz * zd) + 0f;
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void FillPerlin3DBands(
+        in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
+        in GridRegion3D region, int octaves, float lastOctaveFade,
+        Span<float> destination, int firstY, int yCount)
+    {
+        const int MaxStripVecs = 4;
+        int width = region.Width;
+        int height = region.Height;
+        int depth = region.Depth;
+        int planeStride = height * width;
+        int vecWidth = width & ~7;
+        float step = region.Step;
+        float originX = region.OriginX;
+        float originY = region.OriginY;
+        float originZ = region.OriginZ;
+        bool isSingle = fractal.Type == FractalType.None || octaves <= 1;
+        int actualOctaves = isSingle ? 1 : octaves;
+        int lastOctave = actualOctaves - 1;
+        FractalType fType = fractal.Type;
+        float lacunarity = fractal.Lacunarity;
+        float gain = fractal.Gain;
+        float ppStr = fractal.PingPongStrength;
+        Vector256<float> vFreq = Vector256.Create(frequency);
+        Vector256<float> vLac = Vector256.Create(lacunarity);
+        Vector256<float> vOne = Vector256.Create(1f);
+        Vector256<float> vScale = Vector256.Create(PerlinScale3D);
+        Vector256<float> zero = Vector256<float>.Zero;
+        Vector256<float> stepOffsets = BuildStepOffsets(step);
+        ref float dstRef = ref MemoryMarshal.GetReference(destination);
+        ref float grad3Ref = ref MemoryMarshal.GetReference(Tables.Gradients3D);
+
+        float* yBuf = stackalloc float[MaxBandTileY];
+        float* zBuf = stackalloc float[MaxZTile];
+        int* zCellBuf = stackalloc int[MaxZTile];
+        float* zd0Buf = stackalloc float[MaxZTile];
+        float* zd1Buf = stackalloc float[MaxZTile];
+        float* zsBuf = stackalloc float[MaxZTile];
+        Vector256<float>* xBuf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<int>* x0Buf = stackalloc Vector256<int>[MaxStripVecs];
+        int* x0ScalarBuf = stackalloc int[MaxStripVecs];
+        Vector256<float>* xd0Buf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* xd1Buf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* xsBuf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* cornerBuf = stackalloc Vector256<float>[MaxStripVecs * 24];
+        float* zgScalarBuf = stackalloc float[MaxStripVecs * 8];
+        Vector256<float>* accVecs = stackalloc Vector256<float>[BandAccVecs];
+
+        int endY = firstY + yCount;
+        for (int zTile = 0; zTile < depth; zTile += MaxZTile)
+        {
+            int zTileLen = Math.Min(MaxZTile, depth - zTile);
+            for (int colBase = 0; colBase < vecWidth; colBase += MaxStripVecs * 8)
+            {
+                int stripVecs = Math.Min(MaxStripVecs, (vecWidth - colBase) >> 3);
+                int tileYCap = Math.Clamp(BandAccVecs / (zTileLen * stripVecs), 1, MaxBandTileY);
+
+                for (int yTile = firstY; yTile < endY; yTile += tileYCap)
+                {
+                    int tileY = Math.Min(tileYCap, endY - yTile);
+
+                    for (int r = 0; r < tileY; r++)
+                        yBuf[r] = (originY + ((yTile + r) * step)) * frequency;
+                    for (int kz = 0; kz < zTileLen; kz++)
+                        zBuf[kz] = (originZ + ((zTile + kz) * step)) * frequency;
+                    for (int v = 0; v < stripVecs; v++)
+                    {
+                        int col = colBase + (v << 3);
+                        xBuf[v] = Avx.Multiply(Avx.Add(Vector256.Create(originX + (col * step)), stepOffsets), vFreq);
+                    }
+
+                    float amp = fractal.Bounding;
+                    int octSeed = seed;
+
+                    for (int octave = 0; octave < actualOctaves; octave++)
+                    {
+                        float octAmp = (!isSingle && lastOctaveFade != 1f && octave == lastOctave) ? amp * lastOctaveFade : amp;
+
+                        uint uniformMask = 0;
+                        for (int v = 0; v < stripVecs; v++)
+                        {
+                            Vector256<float> vx = xBuf[v];
+                            Vector256<int> x0 = FastFloor256(vx);
+                            Vector256<float> xd0 = Avx.Subtract(vx, Avx.ConvertToVector256Single(x0));
+                            x0Buf[v] = x0;
+                            xd0Buf[v] = xd0;
+                            xd1Buf[v] = Avx.Subtract(xd0, vOne);
+                            xsBuf[v] = InterpQuintic256(xd0);
+                            if (IsUniformInt256(x0, out int x0s))
+                            {
+                                uniformMask |= 1u << v;
+                                x0ScalarBuf[v] = x0s;
+                            }
+                        }
+
+                        for (int kz = 0; kz < zTileLen; kz++)
+                        {
+                            float zk = zBuf[kz];
+                            int z0 = FastFloorScalar(zk);
+                            float zd0 = zk - z0;
+                            zCellBuf[kz] = z0;
+                            zd0Buf[kz] = zd0;
+                            zd1Buf[kz] = zd0 - 1f;
+                            zsBuf[kz] = InterpQuinticScalar(zd0);
+                        }
+
+                        for (int zkIdx = 0; zkIdx < zTileLen;)
+                        {
+                            int z0 = zCellBuf[zkIdx];
+                            int zRunEnd = zkIdx + 1;
+                            while (zRunEnd < zTileLen && zCellBuf[zRunEnd] == z0) zRunEnd++;
+
+                            int z0p = unchecked(z0 * Hashing.PrimeZ);
+                            int sz0 = octSeed ^ z0p;
+                            int sz1 = octSeed ^ unchecked(z0p + Hashing.PrimeZ);
+                            int cachedY0 = 0;
+                            bool hasCache = false;
+
+                            for (int r = 0; r < tileY; r++)
+                            {
+                                float yk = yBuf[r];
+                                int y0 = FastFloorScalar(yk);
+                                float yd0 = yk - y0;
+                                float yd1 = yd0 - 1f;
+                                Vector256<float> vYd0 = Vector256.Create(yd0);
+                                Vector256<float> vYd1 = Vector256.Create(yd1);
+                                Vector256<float> vYs = Vector256.Create(InterpQuinticScalar(yd0));
+
+                                if (!hasCache || y0 != cachedY0)
+                                {
+                                    int y0p = unchecked(y0 * Hashing.PrimeY);
+                                    int y1p = unchecked(y0p + Hashing.PrimeY);
+                                    if (hasCache && y0 == cachedY0 + 1)
+                                    {
+                                        int sy1z0 = sz0 ^ y1p;
+                                        int sy1z1 = sz1 ^ y1p;
+                                        for (int v = 0; v < stripVecs; v++)
+                                        {
+                                            bool uni = (uniformMask & (1u << v)) != 0;
+                                            Vector256<float>* cb = cornerBuf + (v * 24);
+                                            float* zgs = zgScalarBuf + (v * 8);
+                                            for (int k = 0; k < 12; k++) cb[k] = cb[k + 12];
+                                            if (uni)
+                                            {
+                                                zgs[0] = zgs[4]; zgs[1] = zgs[5]; zgs[2] = zgs[6]; zgs[3] = zgs[7];
+                                            }
+                                            FillPerlin3SlabZFree(ref grad3Ref, sy1z0, sy1z1, x0Buf[v], x0ScalarBuf[v], uni, xd0Buf[v], xd1Buf[v], cb + 12, zgs + 4);
+                                        }
+                                    }
+                                    else
+                                    {
+                                        int sy0z0 = sz0 ^ y0p;
+                                        int sy0z1 = sz1 ^ y0p;
+                                        int sy1z0 = sz0 ^ y1p;
+                                        int sy1z1 = sz1 ^ y1p;
+                                        for (int v = 0; v < stripVecs; v++)
+                                        {
+                                            bool uni = (uniformMask & (1u << v)) != 0;
+                                            Vector256<float>* cb = cornerBuf + (v * 24);
+                                            float* zgs = zgScalarBuf + (v * 8);
+                                            FillPerlin3SlabZFree(ref grad3Ref, sy0z0, sy0z1, x0Buf[v], x0ScalarBuf[v], uni, xd0Buf[v], xd1Buf[v], cb + 0, zgs + 0);
+                                            FillPerlin3SlabZFree(ref grad3Ref, sy1z0, sy1z1, x0Buf[v], x0ScalarBuf[v], uni, xd0Buf[v], xd1Buf[v], cb + 12, zgs + 4);
+                                        }
+                                    }
+
+                                    cachedY0 = y0;
+                                    hasCache = true;
+                                }
+
+                                int rvBase = r * stripVecs;
+                                for (int v = 0; v < stripVecs; v++)
+                                {
+                                    Vector256<float>* cb = cornerBuf + (v * 24);
+                                    Vector256<float> xs = xsBuf[v];
+
+                                    // Precompute all 8 Z-invariant (xTerm + yd * yg) sums ONCE across the entire z0 slab!
+                                    Vector256<float> xy000 = Avx.Add(cb[0], Avx.Multiply(vYd0, cb[1]));
+                                    Vector256<float> xy100 = Avx.Add(cb[3], Avx.Multiply(vYd0, cb[4]));
+                                    Vector256<float> xy001 = Avx.Add(cb[6], Avx.Multiply(vYd0, cb[7]));
+                                    Vector256<float> xy101 = Avx.Add(cb[9], Avx.Multiply(vYd0, cb[10]));
+                                    Vector256<float> xy010 = Avx.Add(cb[12], Avx.Multiply(vYd1, cb[13]));
+                                    Vector256<float> xy110 = Avx.Add(cb[15], Avx.Multiply(vYd1, cb[16]));
+                                    Vector256<float> xy011 = Avx.Add(cb[18], Avx.Multiply(vYd1, cb[19]));
+                                    Vector256<float> xy111 = Avx.Add(cb[21], Avx.Multiply(vYd1, cb[22]));
+
+                                    Vector256<float>* accPtr = accVecs + ((rvBase + v) * zTileLen);
+
+                                    if ((uniformMask & (1u << v)) != 0)
+                                    {
+                                        float* zgs = zgScalarBuf + (v * 8);
+                                        float gz0 = zgs[0], gz1 = zgs[1], gz2 = zgs[2], gz3 = zgs[3];
+                                        float gz4 = zgs[4], gz5 = zgs[5], gz6 = zgs[6], gz7 = zgs[7];
+                                        for (int kz = zkIdx; kz < zRunEnd; kz++)
+                                        {
+                                            float zd0 = zd0Buf[kz];
+                                            float zd1 = zd1Buf[kz];
+                                            Vector256<float> g000 = Avx.Add(xy000, Vector256.Create(ScaleZGradScalar(gz0, zd0)));
+                                            Vector256<float> g100 = Avx.Add(xy100, Vector256.Create(ScaleZGradScalar(gz1, zd0)));
+                                            Vector256<float> g001 = Avx.Add(xy001, Vector256.Create(ScaleZGradScalar(gz2, zd1)));
+                                            Vector256<float> g101 = Avx.Add(xy101, Vector256.Create(ScaleZGradScalar(gz3, zd1)));
+                                            Vector256<float> g010 = Avx.Add(xy010, Vector256.Create(ScaleZGradScalar(gz4, zd0)));
+                                            Vector256<float> g110 = Avx.Add(xy110, Vector256.Create(ScaleZGradScalar(gz5, zd0)));
+                                            Vector256<float> g011 = Avx.Add(xy011, Vector256.Create(ScaleZGradScalar(gz6, zd1)));
+                                            Vector256<float> g111 = Avx.Add(xy111, Vector256.Create(ScaleZGradScalar(gz7, zd1)));
+
+                                            Vector256<float> xf00 = Lerp256(g000, g100, xs);
+                                            Vector256<float> xf10 = Lerp256(g010, g110, xs);
+                                            Vector256<float> xf01 = Lerp256(g001, g101, xs);
+                                            Vector256<float> xf11 = Lerp256(g011, g111, xs);
+                                            Vector256<float> yf0 = Lerp256(xf00, xf10, vYs);
+                                            Vector256<float> yf1 = Lerp256(xf01, xf11, vYs);
+                                            Vector256<float> val = Avx.Multiply(Lerp256(yf0, yf1, Vector256.Create(zsBuf[kz])), vScale);
+                                            AccumulateBandVec(accPtr + kz, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                                        }
+                                    }
+                                    else
+                                    {
+                                        for (int kz = zkIdx; kz < zRunEnd; kz++)
+                                        {
+                                            Vector256<float> vZd0 = Vector256.Create(zd0Buf[kz]);
+                                            Vector256<float> vZd1 = Vector256.Create(zd1Buf[kz]);
+                                            Vector256<float> g000 = Avx.Add(xy000, Avx.Add(Avx.Multiply(vZd0, cb[2]), zero));
+                                            Vector256<float> g100 = Avx.Add(xy100, Avx.Add(Avx.Multiply(vZd0, cb[5]), zero));
+                                            Vector256<float> g001 = Avx.Add(xy001, Avx.Add(Avx.Multiply(vZd1, cb[8]), zero));
+                                            Vector256<float> g101 = Avx.Add(xy101, Avx.Add(Avx.Multiply(vZd1, cb[11]), zero));
+                                            Vector256<float> g010 = Avx.Add(xy010, Avx.Add(Avx.Multiply(vZd0, cb[14]), zero));
+                                            Vector256<float> g110 = Avx.Add(xy110, Avx.Add(Avx.Multiply(vZd0, cb[17]), zero));
+                                            Vector256<float> g011 = Avx.Add(xy011, Avx.Add(Avx.Multiply(vZd1, cb[20]), zero));
+                                            Vector256<float> g111 = Avx.Add(xy111, Avx.Add(Avx.Multiply(vZd1, cb[23]), zero));
+
+                                            Vector256<float> xf00 = Lerp256(g000, g100, xs);
+                                            Vector256<float> xf10 = Lerp256(g010, g110, xs);
+                                            Vector256<float> xf01 = Lerp256(g001, g101, xs);
+                                            Vector256<float> xf11 = Lerp256(g011, g111, xs);
+                                            Vector256<float> yf0 = Lerp256(xf00, xf10, vYs);
+                                            Vector256<float> yf1 = Lerp256(xf01, xf11, vYs);
+                                            Vector256<float> val = Avx.Multiply(Lerp256(yf0, yf1, Vector256.Create(zsBuf[kz])), vScale);
+                                            AccumulateBandVec(accPtr + kz, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                                        }
+                                    }
+                                }
+                            }
+
+                            zkIdx = zRunEnd;
+                        }
+
+                        if (octave < lastOctave)
+                        {
+                            octSeed++;
+                            amp *= gain;
+                            for (int r = 0; r < tileY; r++) yBuf[r] *= lacunarity;
+                            for (int kz = 0; kz < zTileLen; kz++) zBuf[kz] *= lacunarity;
+                            for (int v = 0; v < stripVecs; v++) xBuf[v] = Avx.Multiply(xBuf[v], vLac);
+                        }
+                    }
+
+                    FlushBandAcc(accVecs, ref dstRef, zTile, zTileLen, yTile, tileY, colBase, stripVecs, width, planeStride);
+                }
+            }
+        }
+
+        if (vecWidth < width)
+        {
+            FillTailBands3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstY, yCount, vecWidth);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void FillCellular3ZColumnZFree(
+        ref float rand3Ref, int sxy, int zPrimedBase, Vector256<float> vxBase, float jitter,
+        CellularDistanceFunction distFunc,
+        Vector256<float>* vx2Out, Vector256<float>* absXOut,
+        float* ryOut, float* rzOut, int* hashOut)
+    {
+        int zp = zPrimedBase;
+        for (int zo = 0; zo < 3; zo++)
+        {
+            int h = unchecked((sxy ^ zp) * Mixer);
+            int ti = h & (255 << 2);
+            float rx = Unsafe.Add(ref rand3Ref, (nint)(uint)ti) * jitter;
+            float ry = Unsafe.Add(ref rand3Ref, (nint)(uint)(ti | 1)) * jitter;
+            float rz = Unsafe.Add(ref rand3Ref, (nint)(uint)(ti | 2)) * jitter;
+
+            Vector256<float> vecX = Avx.Add(vxBase, Vector256.Create(rx));
+            if (distFunc != CellularDistanceFunction.Manhattan)
+            {
+                vx2Out[zo] = Avx.Multiply(vecX, vecX);
+            }
+            if (distFunc == CellularDistanceFunction.Manhattan || distFunc == CellularDistanceFunction.Hybrid)
+            {
+                absXOut[zo] = Vector256.Abs(vecX);
+            }
+            ryOut[zo] = ry;
+            rzOut[zo] = rz;
+            hashOut[zo] = h;
+            zp = unchecked(zp + Hashing.PrimeZ);
+        }
+    }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void FillCellular3DBands(
+        in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency,
+        in GridRegion3D region, int octaves, float lastOctaveFade,
+        Span<float> destination, int firstY, int yCount)
+    {
+        const int MaxStripVecs = 4;
+        int width = region.Width;
+        int height = region.Height;
+        int depth = region.Depth;
+        int planeStride = height * width;
+        int vecWidth = width & ~7;
+        float step = region.Step;
+        float originX = region.OriginX;
+        float originY = region.OriginY;
+        float originZ = region.OriginZ;
+        bool isSingle = fractal.Type == FractalType.None || octaves <= 1;
+        int actualOctaves = isSingle ? 1 : octaves;
+        int lastOctave = actualOctaves - 1;
+        FractalType fType = fractal.Type;
+        float lacunarity = fractal.Lacunarity;
+        float gain = fractal.Gain;
+        float ppStr = fractal.PingPongStrength;
+        CellularDistanceFunction distFunc = kernel.CellularDistance;
+        CellularReturnType retType = kernel.CellularReturn;
+        float jitterMod = kernel.CellularJitter;
+        float jitter = CellularJitter3D * jitterMod;
+        bool needsDist1 = retType >= CellularReturnType.Distance2;
+        bool needsHash = retType == CellularReturnType.CellValue;
+        bool isEuclideanFast = distFunc != CellularDistanceFunction.Manhattan && distFunc != CellularDistanceFunction.Hybrid;
+
+        Vector256<float> vFreq = Vector256.Create(frequency);
+        Vector256<float> vLac = Vector256.Create(lacunarity);
+        Vector256<float> stepOffsets = BuildStepOffsets(step);
+        ref float dstRef = ref MemoryMarshal.GetReference(destination);
+        ref float rand3Ref = ref MemoryMarshal.GetReference(Tables.RandVecs3D);
+
+        float* yBuf = stackalloc float[MaxBandTileY];
+        float* zBuf = stackalloc float[MaxZTile];
+        int* zCellBuf = stackalloc int[MaxZTile];
+        Vector256<float>* xBuf = stackalloc Vector256<float>[MaxStripVecs];
+        Vector256<float>* vx2Cache = stackalloc Vector256<float>[27];
+        Vector256<float>* absXCache = stackalloc Vector256<float>[27];
+        float* ryCache = stackalloc float[27];
+        float* rzCache = stackalloc float[27];
+        int* hashCache = stackalloc int[27];
+        Vector256<float>* dxyCache = stackalloc Vector256<float>[27];
+        Vector256<float>* accVecs = stackalloc Vector256<float>[BandAccVecs];
+
+        int endY = firstY + yCount;
+        for (int zTile = 0; zTile < depth; zTile += MaxZTile)
+        {
+            int zTileLen = Math.Min(MaxZTile, depth - zTile);
+            for (int colBase = 0; colBase < vecWidth; colBase += MaxStripVecs * 8)
+            {
+                int stripVecs = Math.Min(MaxStripVecs, (vecWidth - colBase) >> 3);
+                int tileYCap = Math.Clamp(BandAccVecs / (zTileLen * stripVecs), 1, MaxBandTileY);
+
+                for (int yTile = firstY; yTile < endY; yTile += tileYCap)
+                {
+                    int tileY = Math.Min(tileYCap, endY - yTile);
+
+                    for (int r = 0; r < tileY; r++)
+                        yBuf[r] = (originY + ((yTile + r) * step)) * frequency;
+                    for (int kz = 0; kz < zTileLen; kz++)
+                        zBuf[kz] = (originZ + ((zTile + kz) * step)) * frequency;
+                    for (int v = 0; v < stripVecs; v++)
+                    {
+                        int col = colBase + (v << 3);
+                        xBuf[v] = Avx.Multiply(Avx.Add(Vector256.Create(originX + (col * step)), stepOffsets), vFreq);
+                    }
+
+                    float amp = fractal.Bounding;
+                    int octSeed = seed;
+
+                    for (int octave = 0; octave < actualOctaves; octave++)
+                    {
+                        float octAmp = (!isSingle && lastOctaveFade != 1f && octave == lastOctave) ? amp * lastOctaveFade : amp;
+
+                        for (int kz = 0; kz < zTileLen; kz++)
+                            zCellBuf[kz] = FastRoundScalar(zBuf[kz]);
+
+                        for (int v = 0; v < stripVecs; v++)
+                        {
+                            Vector256<float> vx = xBuf[v];
+                            Vector256<int> xrVec = FastRound256(vx);
+
+                            if (!IsUniformInt256(xrVec, out int xr))
+                            {
+                                FillCellular3DBandsStraddling(
+                                    accVecs, ref rand3Ref, zTileLen, stripVecs, v, tileY, yBuf, zBuf, zCellBuf,
+                                    octSeed, vx, xrVec, distFunc, retType, jitter, jitterMod, needsDist1, needsHash,
+                                    fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                                continue;
+                            }
+
+                            float xiBase = xr - 1;
+                            Vector256<float> vecXBase0 = Avx.Subtract(Vector256.Create(xiBase), vx);
+                            Vector256<float> vecXBase1 = Avx.Subtract(Vector256.Create(xiBase + 1f), vx);
+                            Vector256<float> vecXBase2 = Avx.Subtract(Vector256.Create(xiBase + 2f), vx);
+                            int xp0 = unchecked((xr - 1) * Hashing.PrimeX);
+                            int xp1 = unchecked(xp0 + Hashing.PrimeX);
+                            int xp2 = unchecked(xp1 + Hashing.PrimeX);
+
+                            for (int zkIdx = 0; zkIdx < zTileLen;)
+                            {
+                                int zr = zCellBuf[zkIdx];
+                                int zRunEnd = zkIdx + 1;
+                                while (zRunEnd < zTileLen && zCellBuf[zRunEnd] == zr) zRunEnd++;
+
+                                int zPrimedBase = unchecked((zr - 1) * Hashing.PrimeZ);
+                                float ziBase = zr - 1;
+                                int cachedYr = 0;
+                                bool hasCache = false;
+
+                                for (int r = 0; r < tileY; r++)
+                                {
+                                    float yk = yBuf[r];
+                                    int yr = FastRoundScalar(yk);
+
+                                    if (!hasCache || yr != cachedYr)
+                                    {
+                                        int yPrimedBase = unchecked((yr - 1) * Hashing.PrimeY);
+                                        bool slideY = hasCache && yr == cachedYr + 1;
+                                        for (int xo = 0; xo < 3; xo++)
+                                        {
+                                            int xBaseIdx = xo * 9;
+                                            int xp = xo == 0 ? xp0 : (xo == 1 ? xp1 : xp2);
+                                            Vector256<float> vxBase = xo == 0 ? vecXBase0 : (xo == 1 ? vecXBase1 : vecXBase2);
+                                            int sx = octSeed ^ xp;
+
+                                            if (slideY)
+                                            {
+                                                for (int k = 0; k < 6; k++)
+                                                {
+                                                    int d = xBaseIdx + k;
+                                                    int s = d + 3;
+                                                    vx2Cache[d] = vx2Cache[s];
+                                                    absXCache[d] = absXCache[s];
+                                                    ryCache[d] = ryCache[s];
+                                                    rzCache[d] = rzCache[s];
+                                                    hashCache[d] = hashCache[s];
+                                                }
+
+                                                int yp2 = unchecked(yPrimedBase + (Hashing.PrimeY * 2));
+                                                FillCellular3ZColumnZFree(
+                                                    ref rand3Ref, sx ^ yp2, zPrimedBase, vxBase, jitter, distFunc,
+                                                    vx2Cache + xBaseIdx + 6, absXCache + xBaseIdx + 6,
+                                                    ryCache + xBaseIdx + 6, rzCache + xBaseIdx + 6, hashCache + xBaseIdx + 6);
+                                            }
+                                            else
+                                            {
+                                                int yp = yPrimedBase;
+                                                for (int yo = 0; yo < 3; yo++)
+                                                {
+                                                    int off = xBaseIdx + (yo * 3);
+                                                    FillCellular3ZColumnZFree(
+                                                        ref rand3Ref, sx ^ yp, zPrimedBase, vxBase, jitter, distFunc,
+                                                        vx2Cache + off, absXCache + off,
+                                                        ryCache + off, rzCache + off, hashCache + off);
+                                                    yp = unchecked(yp + Hashing.PrimeY);
+                                                }
+                                            }
+                                        }
+
+                                        cachedYr = yr;
+                                        hasCache = true;
+                                    }
+
+                                    float yiBase = yr - 1;
+                                    float vyBase0 = yiBase - yk;
+                                    float vyBase1 = (yiBase + 1f) - yk;
+                                    float vyBase2 = (yiBase + 2f) - yk;
+                                    Vector256<float>* accPtr = accVecs + (((r * stripVecs) + v) * zTileLen);
+
+                                    if (isEuclideanFast)
+                                    {
+                                        // Precompute all 27 dxy = vx2 + vy^2 ONCE per r, amortized across all Z slices in this zr slab!
+                                        for (int xo = 0; xo < 27; xo += 9)
+                                        {
+                                            float y0 = vyBase0 + ryCache[xo + 0]; dxyCache[xo + 0] = Avx.Add(vx2Cache[xo + 0], Vector256.Create(y0 * y0));
+                                            float y1 = vyBase0 + ryCache[xo + 1]; dxyCache[xo + 1] = Avx.Add(vx2Cache[xo + 1], Vector256.Create(y1 * y1));
+                                            float y2 = vyBase0 + ryCache[xo + 2]; dxyCache[xo + 2] = Avx.Add(vx2Cache[xo + 2], Vector256.Create(y2 * y2));
+
+                                            float y3 = vyBase1 + ryCache[xo + 3]; dxyCache[xo + 3] = Avx.Add(vx2Cache[xo + 3], Vector256.Create(y3 * y3));
+                                            float y4 = vyBase1 + ryCache[xo + 4]; dxyCache[xo + 4] = Avx.Add(vx2Cache[xo + 4], Vector256.Create(y4 * y4));
+                                            float y5 = vyBase1 + ryCache[xo + 5]; dxyCache[xo + 5] = Avx.Add(vx2Cache[xo + 5], Vector256.Create(y5 * y5));
+
+                                            float y6 = vyBase2 + ryCache[xo + 6]; dxyCache[xo + 6] = Avx.Add(vx2Cache[xo + 6], Vector256.Create(y6 * y6));
+                                            float y7 = vyBase2 + ryCache[xo + 7]; dxyCache[xo + 7] = Avx.Add(vx2Cache[xo + 7], Vector256.Create(y7 * y7));
+                                            float y8 = vyBase2 + ryCache[xo + 8]; dxyCache[xo + 8] = Avx.Add(vx2Cache[xo + 8], Vector256.Create(y8 * y8));
+                                        }
+
+                                        if (!needsDist1 && !needsHash)
+                                        {
+                                            // 100% branchless 27-cell AVX2 distance loop (~1.5 cycles/cell, zero branch mispredictions; JIT-13).
+                                            for (int kz = zkIdx; kz < zRunEnd; kz++)
+                                            {
+                                                float zk = zBuf[kz];
+                                                float vzB0 = ziBase - zk;
+                                                float vzB1 = (ziBase + 1f) - zk;
+                                                float vzB2 = (ziBase + 2f) - zk;
+
+                                                Vector256<float> dist0 = Vector256.Create(float.MaxValue);
+                                                for (int i = 0; i < 27; i += 3)
+                                                {
+                                                    float z0 = vzB0 + rzCache[i + 0];
+                                                    float z1 = vzB1 + rzCache[i + 1];
+                                                    float z2 = vzB2 + rzCache[i + 2];
+                                                    dist0 = Avx.Min(Avx.Add(dxyCache[i + 0], Vector256.Create(z0 * z0)), dist0);
+                                                    dist0 = Avx.Min(Avx.Add(dxyCache[i + 1], Vector256.Create(z1 * z1)), dist0);
+                                                    dist0 = Avx.Min(Avx.Add(dxyCache[i + 2], Vector256.Create(z2 * z2)), dist0);
+                                                }
+
+                                                Vector256<float> val = FinishCellular256(dist0, dist0, Vector256<int>.Zero, distFunc, retType);
+                                                AccumulateBandVec(accPtr + kz, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                                            }
+                                        }
+                                        else
+                                        {
+                                            EvalCellular3DBandsExtraReturn(
+                                                accPtr, zkIdx, zRunEnd, zBuf, ziBase, dxyCache, rzCache, hashCache,
+                                                distFunc, retType, needsDist1, needsHash, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                                        }
+                                    }
+                                    else
+                                    {
+                                        EvalCellular3DBandsSlowMetric(
+                                            accPtr, zkIdx, zRunEnd, zBuf, ziBase, vyBase0, vyBase1, vyBase2,
+                                            vx2Cache, absXCache, ryCache, rzCache, hashCache,
+                                            distFunc, retType, needsDist1, needsHash, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                                    }
+                                }
+
+                                zkIdx = zRunEnd;
+                            }
+                        }
+
+                        if (octave < lastOctave)
+                        {
+                            octSeed++;
+                            amp *= gain;
+                            for (int r = 0; r < tileY; r++) yBuf[r] *= lacunarity;
+                            for (int kz = 0; kz < zTileLen; kz++) zBuf[kz] *= lacunarity;
+                            for (int v = 0; v < stripVecs; v++) xBuf[v] = Avx.Multiply(xBuf[v], vLac);
+                        }
+                    }
+
+                    FlushBandAcc(accVecs, ref dstRef, zTile, zTileLen, yTile, tileY, colBase, stripVecs, width, planeStride);
+                }
+            }
+        }
+
+        if (vecWidth < width)
+        {
+            FillTailBands3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstY, yCount, vecWidth);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private static void EvalCellular3DBandsExtraReturn(
+        Vector256<float>* accPtr, int zkIdx, int zRunEnd, float* zBuf, float ziBase,
+        Vector256<float>* dxyCache, float* rzCache, int* hashCache,
+        CellularDistanceFunction distFunc, CellularReturnType retType, bool needsDist1, bool needsHash,
+        FractalType fType, bool isSingle, int octave, float octAmp, float lastOctaveFade, float ppStr)
+    {
+        for (int kz = zkIdx; kz < zRunEnd; kz++)
+        {
+            float zk = zBuf[kz];
+            float vzB0 = ziBase - zk;
+            float vzB1 = (ziBase + 1f) - zk;
+            float vzB2 = (ziBase + 2f) - zk;
+
+            Vector256<float> dist0 = Vector256.Create(float.MaxValue);
+            Vector256<float> dist1 = Vector256.Create(float.MaxValue);
+            Vector256<int> closestHash = Vector256<int>.Zero;
+
+            for (int i = 0; i < 27; i += 3)
+            {
+                float z0 = vzB0 + rzCache[i + 0];
+                UpdateCellularDistances(Avx.Add(dxyCache[i + 0], Vector256.Create(z0 * z0)), hashCache[i + 0], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+                float z1 = vzB1 + rzCache[i + 1];
+                UpdateCellularDistances(Avx.Add(dxyCache[i + 1], Vector256.Create(z1 * z1)), hashCache[i + 1], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+                float z2 = vzB2 + rzCache[i + 2];
+                UpdateCellularDistances(Avx.Add(dxyCache[i + 2], Vector256.Create(z2 * z2)), hashCache[i + 2], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+            }
+
+            Vector256<float> val = FinishCellular256(dist0, dist1, closestHash, distFunc, retType);
+            AccumulateBandVec(accPtr + kz, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void EvalCellular3DBandsSlowMetric(
+        Vector256<float>* accPtr, int zkIdx, int zRunEnd, float* zBuf, float ziBase,
+        float vyBase0, float vyBase1, float vyBase2,
+        Vector256<float>* vx2Cache, Vector256<float>* absXCache, float* ryCache, float* rzCache, int* hashCache,
+        CellularDistanceFunction distFunc, CellularReturnType retType, bool needsDist1, bool needsHash,
+        FractalType fType, bool isSingle, int octave, float octAmp, float lastOctaveFade, float ppStr)
+    {
+        float* vzBaseArr = stackalloc float[3];
+        for (int kz = zkIdx; kz < zRunEnd; kz++)
+        {
+            float zk = zBuf[kz];
+            vzBaseArr[0] = ziBase - zk;
+            vzBaseArr[1] = (ziBase + 1f) - zk;
+            vzBaseArr[2] = (ziBase + 2f) - zk;
+
+            Vector256<float> dist0 = Vector256.Create(float.MaxValue);
+            Vector256<float> dist1 = Vector256.Create(float.MaxValue);
+            Vector256<int> closestHash = Vector256<int>.Zero;
+
+            if (distFunc == CellularDistanceFunction.Manhattan)
+            {
+                for (int xo = 0; xo < 27; xo += 9)
+                {
+                    for (int yo = 0; yo < 3; yo++)
+                    {
+                        float vyb = yo == 0 ? vyBase0 : (yo == 1 ? vyBase1 : vyBase2);
+                        int b = xo + (yo * 3);
+                        for (int zo = 0; zo < 3; zo++)
+                        {
+                            int i = b + zo;
+                            float vy = vyb + ryCache[i];
+                            float vz = vzBaseArr[zo] + rzCache[i];
+                            Vector256<float> d = Avx.Add(Avx.Add(absXCache[i], Vector256.Create(MathF.Abs(vy))), Vector256.Create(MathF.Abs(vz)));
+                            UpdateCellularDistances(d, hashCache[i], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                for (int xo = 0; xo < 27; xo += 9)
+                {
+                    for (int yo = 0; yo < 3; yo++)
+                    {
+                        float vyb = yo == 0 ? vyBase0 : (yo == 1 ? vyBase1 : vyBase2);
+                        int b = xo + (yo * 3);
+                        for (int zo = 0; zo < 3; zo++)
+                        {
+                            int i = b + zo;
+                            float vy = vyb + ryCache[i];
+                            float vz = vzBaseArr[zo] + rzCache[i];
+                            Vector256<float> d = Avx.Add(
+                                Avx.Add(Avx.Add(absXCache[i], Vector256.Create(MathF.Abs(vy))), Vector256.Create(MathF.Abs(vz))),
+                                Avx.Add(Avx.Add(vx2Cache[i], Vector256.Create(vy * vy)), Vector256.Create(vz * vz)));
+                            UpdateCellularDistances(d, hashCache[i], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+                        }
+                    }
+                }
+            }
+
+            Vector256<float> val = FinishCellular256(dist0, dist1, closestHash, distFunc, retType);
+            AccumulateBandVec(accPtr + kz, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    [SkipLocalsInit]
+    private static void FillCellular3DBandsAdjacentPair(
+        Vector256<float>* accVecs, ref float rand3Ref, int zTileLen, int stripVecs, int v, int tileY,
+        float* yBuf, float* zBuf, int* zCellBuf, int octSeed, Vector256<float> vx, Vector256<int> xrVec, int xrLo,
+        CellularDistanceFunction distFunc, CellularReturnType retType, float jitter,
+        bool needsDist1, bool needsHash, FractalType fType, bool isSingle, int octave, float octAmp,
+        float lastOctaveFade, float ppStr)
+    {
+        Vector256<float>* vx2Cache = stackalloc Vector256<float>[27];
+        Vector256<float>* ryCache = stackalloc Vector256<float>[27];
+        Vector256<float>* rzCache = stackalloc Vector256<float>[27];
+        Vector256<int>* hashCache = stackalloc Vector256<int>[27];
+        Vector256<float>* dxyCache = stackalloc Vector256<float>[27];
+
+        Vector256<float> pairMask = Avx2.CompareEqual(xrVec, Vector256.Create(xrLo + 1)).AsSingle();
+        Vector256<float> xiBase = Avx.ConvertToVector256Single(Avx2.Subtract(xrVec, Vector256.Create(1)));
+        Vector256<float> vxBase0 = Avx.Subtract(xiBase, vx);
+        Vector256<float> vxBase1 = Avx.Subtract(Avx.Add(xiBase, Vector256.Create(1f)), vx);
+        Vector256<float> vxBase2 = Avx.Subtract(Avx.Add(xiBase, Vector256.Create(2f)), vx);
+
+        int sx0 = octSeed ^ unchecked((xrLo - 1) * Hashing.PrimeX);
+        int sx1 = octSeed ^ unchecked(xrLo * Hashing.PrimeX);
+        int sx2 = octSeed ^ unchecked((xrLo + 1) * Hashing.PrimeX);
+        int sx3 = octSeed ^ unchecked((xrLo + 2) * Hashing.PrimeX);
+
+        for (int zkIdx = 0; zkIdx < zTileLen;)
+        {
+            int zr = zCellBuf[zkIdx];
+            int zRunEnd = zkIdx + 1;
+            while (zRunEnd < zTileLen && zCellBuf[zRunEnd] == zr) zRunEnd++;
+
+            int zPrimedBase = unchecked((zr - 1) * Hashing.PrimeZ);
+            float ziBase = zr - 1;
+            int cachedYr = 0;
+            bool hasCache = false;
+
+            for (int r = 0; r < tileY; r++)
+            {
+                float yk = yBuf[r];
+                int yr = FastRoundScalar(yk);
+
+                if (!hasCache || yr != cachedYr)
+                {
+                    int yPrimedBase = unchecked((yr - 1) * Hashing.PrimeY);
+                    bool slideY = hasCache && yr == cachedYr + 1;
+                    int yoStart = 0;
+                    int yp = yPrimedBase;
+                    if (slideY)
+                    {
+                        for (int xo = 0; xo < 27; xo += 9)
+                        {
+                            for (int k = 0; k < 6; k++)
+                            {
+                                int d = xo + k;
+                                int s = d + 3;
+                                vx2Cache[d] = vx2Cache[s];
+                                ryCache[d] = ryCache[s];
+                                rzCache[d] = rzCache[s];
+                                hashCache[d] = hashCache[s];
+                            }
+                        }
+                        yoStart = 2;
+                        yp = unchecked(yPrimedBase + (Hashing.PrimeY * 2));
+                    }
+
+                    for (int yo = yoStart; yo < 3; yo++)
+                    {
+                        int zp = zPrimedBase;
+                        int yzBase = yo * 3;
+                        for (int zo = 0; zo < 3; zo++)
+                        {
+                            int yz = yzBase + zo;
+                            int yzp = yp ^ zp;
+                            // Zero-gather 4-scalar-plane hash + 1-cycle VBLENDVPS replaces 81 AVX2 gathers!
+                            int h0 = unchecked((sx0 ^ yzp) * Mixer); int t0 = h0 & (255 << 2);
+                            float rx0 = Unsafe.Add(ref rand3Ref, (nint)(uint)t0) * jitter;
+                            float ry0 = Unsafe.Add(ref rand3Ref, (nint)(uint)(t0 | 1)) * jitter;
+                            float rz0 = Unsafe.Add(ref rand3Ref, (nint)(uint)(t0 | 2)) * jitter;
+
+                            int h1 = unchecked((sx1 ^ yzp) * Mixer); int t1 = h1 & (255 << 2);
+                            float rx1 = Unsafe.Add(ref rand3Ref, (nint)(uint)t1) * jitter;
+                            float ry1 = Unsafe.Add(ref rand3Ref, (nint)(uint)(t1 | 1)) * jitter;
+                            float rz1 = Unsafe.Add(ref rand3Ref, (nint)(uint)(t1 | 2)) * jitter;
+
+                            int h2 = unchecked((sx2 ^ yzp) * Mixer); int t2 = h2 & (255 << 2);
+                            float rx2 = Unsafe.Add(ref rand3Ref, (nint)(uint)t2) * jitter;
+                            float ry2 = Unsafe.Add(ref rand3Ref, (nint)(uint)(t2 | 1)) * jitter;
+                            float rz2 = Unsafe.Add(ref rand3Ref, (nint)(uint)(t2 | 2)) * jitter;
+
+                            int h3 = unchecked((sx3 ^ yzp) * Mixer); int t3 = h3 & (255 << 2);
+                            float rx3 = Unsafe.Add(ref rand3Ref, (nint)(uint)t3) * jitter;
+                            float ry3 = Unsafe.Add(ref rand3Ref, (nint)(uint)(t3 | 1)) * jitter;
+                            float rz3 = Unsafe.Add(ref rand3Ref, (nint)(uint)(t3 | 2)) * jitter;
+
+                            {
+                                int ci = yz;
+                                Vector256<float> vecX = Avx.Add(vxBase0, Avx.BlendVariable(Vector256.Create(rx0), Vector256.Create(rx1), pairMask));
+                                vx2Cache[ci] = Avx.Multiply(vecX, vecX);
+                                ryCache[ci] = Avx.BlendVariable(Vector256.Create(ry0), Vector256.Create(ry1), pairMask);
+                                rzCache[ci] = Avx.BlendVariable(Vector256.Create(rz0), Vector256.Create(rz1), pairMask);
+                                hashCache[ci] = Avx.BlendVariable(Vector256.Create(h0).AsSingle(), Vector256.Create(h1).AsSingle(), pairMask).AsInt32();
+                            }
+                            {
+                                int ci = 9 + yz;
+                                Vector256<float> vecX = Avx.Add(vxBase1, Avx.BlendVariable(Vector256.Create(rx1), Vector256.Create(rx2), pairMask));
+                                vx2Cache[ci] = Avx.Multiply(vecX, vecX);
+                                ryCache[ci] = Avx.BlendVariable(Vector256.Create(ry1), Vector256.Create(ry2), pairMask);
+                                rzCache[ci] = Avx.BlendVariable(Vector256.Create(rz1), Vector256.Create(rz2), pairMask);
+                                hashCache[ci] = Avx.BlendVariable(Vector256.Create(h1).AsSingle(), Vector256.Create(h2).AsSingle(), pairMask).AsInt32();
+                            }
+                            {
+                                int ci = 18 + yz;
+                                Vector256<float> vecX = Avx.Add(vxBase2, Avx.BlendVariable(Vector256.Create(rx2), Vector256.Create(rx3), pairMask));
+                                vx2Cache[ci] = Avx.Multiply(vecX, vecX);
+                                ryCache[ci] = Avx.BlendVariable(Vector256.Create(ry2), Vector256.Create(ry3), pairMask);
+                                rzCache[ci] = Avx.BlendVariable(Vector256.Create(rz2), Vector256.Create(rz3), pairMask);
+                                hashCache[ci] = Avx.BlendVariable(Vector256.Create(h2).AsSingle(), Vector256.Create(h3).AsSingle(), pairMask).AsInt32();
+                            }
+
+                            zp = unchecked(zp + Hashing.PrimeZ);
+                        }
+                        yp = unchecked(yp + Hashing.PrimeY);
+                    }
+                    cachedYr = yr;
+                    hasCache = true;
+                }
+
+                // Precompute dxy = vx2 + vy^2 ONCE per r across all Z slices in this zr slab (100% branchless).
+                float yiBase = yr - 1;
+                Vector256<float> vVyB0 = Vector256.Create(yiBase - yk);
+                Vector256<float> vVyB1 = Vector256.Create((yiBase + 1f) - yk);
+                Vector256<float> vVyB2 = Vector256.Create((yiBase + 2f) - yk);
+                for (int xo = 0; xo < 27; xo += 9)
+                {
+                    for (int zo = 0; zo < 3; zo++)
+                    {
+                        Vector256<float> y0 = Avx.Add(vVyB0, ryCache[xo + zo]);
+                        dxyCache[xo + zo] = Avx.Add(vx2Cache[xo + zo], Avx.Multiply(y0, y0));
+                        Vector256<float> y1 = Avx.Add(vVyB1, ryCache[xo + 3 + zo]);
+                        dxyCache[xo + 3 + zo] = Avx.Add(vx2Cache[xo + 3 + zo], Avx.Multiply(y1, y1));
+                        Vector256<float> y2 = Avx.Add(vVyB2, ryCache[xo + 6 + zo]);
+                        dxyCache[xo + 6 + zo] = Avx.Add(vx2Cache[xo + 6 + zo], Avx.Multiply(y2, y2));
+                    }
+                }
+
+                Vector256<float>* accPtr = accVecs + (((r * stripVecs) + v) * zTileLen);
+
+                if (!needsDist1 && !needsHash)
+                {
+                    for (int kz = zkIdx; kz < zRunEnd; kz++)
+                    {
+                        float zk = zBuf[kz];
+                        Vector256<float> vVz0 = Vector256.Create(ziBase - zk);
+                        Vector256<float> vVz1 = Vector256.Create((ziBase + 1f) - zk);
+                        Vector256<float> vVz2 = Vector256.Create((ziBase + 2f) - zk);
+                        Vector256<float> dist0 = Vector256.Create(float.MaxValue);
+
+                        for (int i = 0; i < 27; i += 3)
+                        {
+                            Vector256<float> z0 = Avx.Add(vVz0, rzCache[i + 0]);
+                            Vector256<float> z1 = Avx.Add(vVz1, rzCache[i + 1]);
+                            Vector256<float> z2 = Avx.Add(vVz2, rzCache[i + 2]);
+                            dist0 = Avx.Min(Avx.Add(dxyCache[i + 0], Avx.Multiply(z0, z0)), dist0);
+                            dist0 = Avx.Min(Avx.Add(dxyCache[i + 1], Avx.Multiply(z1, z1)), dist0);
+                            dist0 = Avx.Min(Avx.Add(dxyCache[i + 2], Avx.Multiply(z2, z2)), dist0);
+                        }
+
+                        Vector256<float> val = FinishCellular256(dist0, dist0, Vector256<int>.Zero, distFunc, retType);
+                        AccumulateBandVec(accPtr + kz, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                    }
+                }
+                else
+                {
+                    for (int kz = zkIdx; kz < zRunEnd; kz++)
+                    {
+                        float zk = zBuf[kz];
+                        Vector256<float> vVz0 = Vector256.Create(ziBase - zk);
+                        Vector256<float> vVz1 = Vector256.Create((ziBase + 1f) - zk);
+                        Vector256<float> vVz2 = Vector256.Create((ziBase + 2f) - zk);
+                        Vector256<float> dist0 = Vector256.Create(float.MaxValue);
+                        Vector256<float> dist1 = Vector256.Create(float.MaxValue);
+                        Vector256<int> closestHash = Vector256<int>.Zero;
+
+                        for (int i = 0; i < 27; i += 3)
+                        {
+                            Vector256<float> z0 = Avx.Add(vVz0, rzCache[i + 0]);
+                            UpdateCellularDistancesVec(Avx.Add(dxyCache[i + 0], Avx.Multiply(z0, z0)), hashCache[i + 0], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+                            Vector256<float> z1 = Avx.Add(vVz1, rzCache[i + 1]);
+                            UpdateCellularDistancesVec(Avx.Add(dxyCache[i + 1], Avx.Multiply(z1, z1)), hashCache[i + 1], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+                            Vector256<float> z2 = Avx.Add(vVz2, rzCache[i + 2]);
+                            UpdateCellularDistancesVec(Avx.Add(dxyCache[i + 2], Avx.Multiply(z2, z2)), hashCache[i + 2], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+                        }
+
+                        Vector256<float> val = FinishCellular256(dist0, dist1, closestHash, distFunc, retType);
+                        AccumulateBandVec(accPtr + kz, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                    }
+                }
+            }
+
+            zkIdx = zRunEnd;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    [SkipLocalsInit]
+    private static void FillCellular3DBandsStraddling(
+        Vector256<float>* accVecs, ref float rand3Ref, int zTileLen, int stripVecs, int v, int tileY,
+        float* yBuf, float* zBuf, int* zCellBuf, int octSeed, Vector256<float> vx, Vector256<int> xrVec,
+        CellularDistanceFunction distFunc, CellularReturnType retType, float jitter, float jitterMod,
+        bool needsDist1, bool needsHash, FractalType fType, bool isSingle, int octave, float octAmp,
+        float lastOctaveFade, float ppStr)
+    {
+        if (distFunc != CellularDistanceFunction.Manhattan
+            && distFunc != CellularDistanceFunction.Hybrid
+            && IsAdjacentPairInt256(xrVec, out int xrLo))
+        {
+            FillCellular3DBandsAdjacentPair(
+                accVecs, ref rand3Ref, zTileLen, stripVecs, v, tileY, yBuf, zBuf, zCellBuf,
+                octSeed, vx, xrVec, xrLo, distFunc, retType, jitter, needsDist1, needsHash,
+                fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+            return;
+        }
+
+        if (distFunc == CellularDistanceFunction.Manhattan || distFunc == CellularDistanceFunction.Hybrid)
+        {
+            Vector<int> vSeedFallback = new(octSeed);
+            Vector<float> vxLegacy = Unsafe.As<Vector256<float>, Vector<float>>(ref vx);
+            for (int r = 0; r < tileY; r++)
+            {
+                Vector<float> vyFallback = new(yBuf[r]);
+                Vector256<float>* accPtr = accVecs + (((r * stripVecs) + v) * zTileLen);
+                for (int kz = 0; kz < zTileLen; kz++)
+                {
+                    Vector<float> res = CellularKernel.Sample3<VectorOps, Vector<float>, Vector<int>>(
+                        vSeedFallback, vxLegacy, vyFallback, new Vector<float>(zBuf[kz]), distFunc, retType, jitterMod);
+                    AccumulateBandVec(accPtr + kz, Unsafe.As<Vector<float>, Vector256<float>>(ref res), fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                }
+            }
+            return;
+        }
+
+        Vector256<float>* vx2Cache = stackalloc Vector256<float>[27];
+        Vector256<float>* ryCache = stackalloc Vector256<float>[27];
+        Vector256<float>* rzCache = stackalloc Vector256<float>[27];
+        Vector256<int>* hashCache = stackalloc Vector256<int>[27];
+        Vector256<float>* dxyCache = stackalloc Vector256<float>[27];
+
+        Vector256<int> one = Vector256.Create(1);
+        Vector256<int> two = Vector256.Create(2);
+        Vector256<int> xrM1 = Avx2.Subtract(xrVec, one);
+        Vector256<float> xiBase = Avx.ConvertToVector256Single(xrM1);
+        Vector256<float> vxBase0 = Avx.Subtract(xiBase, vx);
+        Vector256<float> vxBase1 = Avx.Subtract(Avx.Add(xiBase, Vector256.Create(1f)), vx);
+        Vector256<float> vxBase2 = Avx.Subtract(Avx.Add(xiBase, Vector256.Create(2f)), vx);
+
+        Vector256<int> px = Vector256.Create(Hashing.PrimeX);
+        Vector256<int> xp0 = Avx2.MultiplyLow(xrM1, px);
+        Vector256<int> xp1 = Avx2.Add(xp0, px);
+        Vector256<int> xp2 = Avx2.Add(xp1, px);
+        Vector256<int> vMix = Vector256.Create(Mixer);
+        Vector256<int> vMask = Vector256.Create(255 << 2);
+        Vector256<float> vJit = Vector256.Create(jitter);
+        float* rand3Ptr = (float*)Unsafe.AsPointer(ref rand3Ref);
+
+        for (int zkIdx = 0; zkIdx < zTileLen;)
+        {
+            int zr = zCellBuf[zkIdx];
+            int zRunEnd = zkIdx + 1;
+            while (zRunEnd < zTileLen && zCellBuf[zRunEnd] == zr) zRunEnd++;
+
+            int zPrimedBase = unchecked((zr - 1) * Hashing.PrimeZ);
+            float ziBase = zr - 1;
+            int cachedYr = 0;
+            bool hasCache = false;
+
+            for (int r = 0; r < tileY; r++)
+            {
+                float yk = yBuf[r];
+                int yr = FastRoundScalar(yk);
+
+                if (!hasCache || yr != cachedYr)
+                {
+                    int yPrimedBase = unchecked((yr - 1) * Hashing.PrimeY);
+                    bool slideY = hasCache && yr == cachedYr + 1;
+                    for (int xo = 0; xo < 3; xo++)
+                    {
+                        int xBaseIdx = xo * 9;
+                        Vector256<int> sx = Avx2.Xor(Vector256.Create(octSeed), xo == 0 ? xp0 : (xo == 1 ? xp1 : xp2));
+                        Vector256<float> vxb = xo == 0 ? vxBase0 : (xo == 1 ? vxBase1 : vxBase2);
+                        int yoStart = 0;
+                        int yp = yPrimedBase;
+                        if (slideY)
+                        {
+                            for (int k = 0; k < 6; k++)
+                            {
+                                int d = xBaseIdx + k;
+                                int s = d + 3;
+                                vx2Cache[d] = vx2Cache[s];
+                                ryCache[d] = ryCache[s];
+                                rzCache[d] = rzCache[s];
+                                hashCache[d] = hashCache[s];
+                            }
+                            yoStart = 2;
+                            yp = unchecked(yPrimedBase + (Hashing.PrimeY * 2));
+                        }
+
+                        for (int yo = yoStart; yo < 3; yo++)
+                        {
+                            int off = xBaseIdx + (yo * 3);
+                            Vector256<int> sxy = Avx2.Xor(sx, Vector256.Create(yp));
+                            int zp = zPrimedBase;
+                            for (int zo = 0; zo < 3; zo++)
+                            {
+                                Vector256<int> h = Avx2.MultiplyLow(Avx2.Xor(sxy, Vector256.Create(zp)), vMix);
+                                Vector256<int> ti = Avx2.And(h, vMask);
+                                Vector256<float> rx = Avx.Multiply(Avx2.GatherVector256(rand3Ptr, ti, 4), vJit);
+                                Vector256<float> ry = Avx.Multiply(Avx2.GatherVector256(rand3Ptr, Avx2.Or(ti, one), 4), vJit);
+                                Vector256<float> rz = Avx.Multiply(Avx2.GatherVector256(rand3Ptr, Avx2.Or(ti, two), 4), vJit);
+                                Vector256<float> vecX = Avx.Add(vxb, rx);
+                                vx2Cache[off + zo] = Avx.Multiply(vecX, vecX);
+                                ryCache[off + zo] = ry;
+                                rzCache[off + zo] = rz;
+                                hashCache[off + zo] = h;
+                                zp = unchecked(zp + Hashing.PrimeZ);
+                            }
+                            yp = unchecked(yp + Hashing.PrimeY);
+                        }
+                    }
+                    cachedYr = yr;
+                    hasCache = true;
+                }
+
+                // Precompute dxy = vx2 + vy^2 ONCE per r across all Z slices in this zr slab!
+                float yiBase = yr - 1;
+                Vector256<float> vyBase0 = Vector256.Create(yiBase - yk);
+                Vector256<float> vyBase1 = Vector256.Create((yiBase + 1f) - yk);
+                Vector256<float> vyBase2 = Vector256.Create((yiBase + 2f) - yk);
+                for (int xo = 0; xo < 27; xo += 9)
+                {
+                    for (int zo = 0; zo < 3; zo++)
+                    {
+                        Vector256<float> y0 = Avx.Add(vyBase0, ryCache[xo + zo]);
+                        dxyCache[xo + zo] = Avx.Add(vx2Cache[xo + zo], Avx.Multiply(y0, y0));
+                        Vector256<float> y1 = Avx.Add(vyBase1, ryCache[xo + 3 + zo]);
+                        dxyCache[xo + 3 + zo] = Avx.Add(vx2Cache[xo + 3 + zo], Avx.Multiply(y1, y1));
+                        Vector256<float> y2 = Avx.Add(vyBase2, ryCache[xo + 6 + zo]);
+                        dxyCache[xo + 6 + zo] = Avx.Add(vx2Cache[xo + 6 + zo], Avx.Multiply(y2, y2));
+                    }
+                }
+
+                Vector256<float>* accPtr = accVecs + (((r * stripVecs) + v) * zTileLen);
+                for (int kz = zkIdx; kz < zRunEnd; kz++)
+                {
+                    float zk = zBuf[kz];
+                    Vector256<float> vVz0 = Vector256.Create(ziBase - zk);
+                    Vector256<float> vVz1 = Vector256.Create((ziBase + 1f) - zk);
+                    Vector256<float> vVz2 = Vector256.Create((ziBase + 2f) - zk);
+
+                    Vector256<float> dist0 = Vector256.Create(float.MaxValue);
+                    Vector256<float> dist1 = Vector256.Create(float.MaxValue);
+                    Vector256<int> closestHash = Vector256<int>.Zero;
+
+                    if (!needsDist1 && !needsHash)
+                    {
+                        for (int i = 0; i < 27; i += 3)
+                        {
+                            Vector256<float> z0 = Avx.Add(vVz0, rzCache[i + 0]);
+                            Vector256<float> z1 = Avx.Add(vVz1, rzCache[i + 1]);
+                            Vector256<float> z2 = Avx.Add(vVz2, rzCache[i + 2]);
+                            dist0 = Avx.Min(Avx.Add(dxyCache[i + 0], Avx.Multiply(z0, z0)), dist0);
+                            dist0 = Avx.Min(Avx.Add(dxyCache[i + 1], Avx.Multiply(z1, z1)), dist0);
+                            dist0 = Avx.Min(Avx.Add(dxyCache[i + 2], Avx.Multiply(z2, z2)), dist0);
+                        }
+                    }
+                    else
+                    {
+                        for (int i = 0; i < 27; i += 3)
+                        {
+                            Vector256<float> z0 = Avx.Add(vVz0, rzCache[i + 0]);
+                            UpdateCellularDistancesVec(Avx.Add(dxyCache[i + 0], Avx.Multiply(z0, z0)), hashCache[i + 0], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+                            Vector256<float> z1 = Avx.Add(vVz1, rzCache[i + 1]);
+                            UpdateCellularDistancesVec(Avx.Add(dxyCache[i + 1], Avx.Multiply(z1, z1)), hashCache[i + 1], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+                            Vector256<float> z2 = Avx.Add(vVz2, rzCache[i + 2]);
+                            UpdateCellularDistancesVec(Avx.Add(dxyCache[i + 2], Avx.Multiply(z2, z2)), hashCache[i + 2], needsDist1, needsHash, ref dist0, ref dist1, ref closestHash);
+                        }
+                    }
+
+                    Vector256<float> val = FinishCellular256(dist0, dist1, closestHash, distFunc, retType);
+                    AccumulateBandVec(accPtr + kz, val, fType, isSingle, octave, octAmp, lastOctaveFade, ppStr);
+                }
+            }
+
+            zkIdx = zRunEnd;
+        }
     }
 }
