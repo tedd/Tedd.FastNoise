@@ -139,6 +139,12 @@ internal static class GridFill
         where TF : struct
         where TI : struct
     {
+        if (typeof(TOps) == typeof(VectorOps)
+            && GridFillRowCache.TryRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount))
+        {
+            return;
+        }
+
         switch (kernel.NoiseType)
         {
             case NoiseType.OpenSimplex2:
@@ -463,6 +469,12 @@ internal static class GridFill
         where TF : struct
         where TI : struct
     {
+        if (typeof(TOps) == typeof(VectorOps)
+            && GridFillRowCache.TryRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount))
+        {
+            return;
+        }
+
         switch (kernel.NoiseType)
         {
             case NoiseType.OpenSimplex2:
