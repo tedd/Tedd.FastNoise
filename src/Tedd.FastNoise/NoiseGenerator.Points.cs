@@ -80,7 +80,7 @@ public sealed partial class NoiseGenerator
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException">The coordinate spans differ in length, or <paramref name="destination"/> is too small.</exception>
-    public void GetNoise(
+    public unsafe void GetNoise(
         ReadOnlySpan<float> x, ReadOnlySpan<float> y, ReadOnlySpan<float> z, Span<float> destination,
         NoiseBackend backend = NoiseBackend.Auto)
     {
@@ -104,6 +104,16 @@ public sealed partial class NoiseGenerator
 
         if (UseWidePoints(backend))
         {
+            if (backend == NoiseBackend.Parallel
+                && x.Length >= ParallelThreshold
+                && x.Length >= Vector<float>.Count * 2
+                && HardwareTopology.Current.TotalLogicalThreads > 1
+                && !x.Overlaps(output) && !y.Overlaps(output) && !z.Overlaps(output))
+            {
+                Points3Parallel(kernel, fractal, _seed, _frequency, _octaves, x, y, z, output);
+                return;
+            }
+
             if (_noiseType == NoiseType.OpenSimplex2)
             {
                 if (Avx.IsSupported && Vector<float>.Count == Vector256<float>.Count &&
@@ -123,6 +133,72 @@ public sealed partial class NoiseGenerator
         else
         {
             PointFill.Points3<ScalarOps, float, int>(kernel, fractal, _seed, _frequency, _octaves, x, y, z, output);
+        }
+    }
+
+    private unsafe struct Points3State
+    {
+        public KernelConfig Kernel;
+        public FractalConfig Fractal;
+        public float* X;
+        public float* Y;
+        public float* Z;
+        public float* Destination;
+        public int Seed;
+        public float Frequency;
+        public int Octaves;
+        public int Lanes;
+        public int TotalGroups;
+        public int Count;
+    }
+
+    private static unsafe void ExecutePoints3Groups(object? _, nint statePtr, int firstGroup, int groupCount)
+    {
+        ref Points3State s = ref *(Points3State*)statePtr;
+        int first = firstGroup * s.Lanes;
+        int len = (firstGroup + groupCount == s.TotalGroups) ? (s.Count - first) : (groupCount * s.Lanes);
+        ReadOnlySpan<float> sx = new(s.X + first, len);
+        ReadOnlySpan<float> sy = new(s.Y + first, len);
+        ReadOnlySpan<float> sz = new(s.Z + first, len);
+        Span<float> dst = new(s.Destination + first, len);
+
+        if (s.Kernel.NoiseType == NoiseType.OpenSimplex2)
+        {
+            PointFill.OpenSimplexPoints3(s.Kernel, s.Fractal, s.Seed, s.Frequency, s.Octaves, sx, sy, sz, dst);
+        }
+        else
+        {
+            PointFill.Points3<VectorOps, Vector<float>, Vector<int>>(s.Kernel, s.Fractal, s.Seed, s.Frequency, s.Octaves, sx, sy, sz, dst);
+        }
+    }
+
+    private static unsafe void Points3Parallel(
+        in KernelConfig kernel, in FractalConfig fractal, int seed, float frequency, int octaves,
+        ReadOnlySpan<float> x, ReadOnlySpan<float> y, ReadOnlySpan<float> z, Span<float> destination)
+    {
+        int lanes = Vector<float>.Count;
+        int groups = x.Length / lanes;
+        long workUnits = (long)x.Length * NoiseWorkPool.EstimateKernelCost(kernel.NoiseType, fractal.Type == FractalType.None ? 1 : octaves, is3D: true);
+
+        fixed (float* px = x, py = y, pz = z, pd = destination)
+        {
+            Points3State state = new()
+            {
+                Kernel = kernel,
+                Fractal = fractal,
+                X = px,
+                Y = py,
+                Z = pz,
+                Destination = pd,
+                Seed = seed,
+                Frequency = frequency,
+                Octaves = octaves,
+                Lanes = lanes,
+                TotalGroups = groups,
+                Count = x.Length,
+            };
+
+            NoiseWorkPool.Execute(groups, workUnits, &ExecutePoints3Groups, null, (nint)(&state));
         }
     }
 

@@ -7,6 +7,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Tedd.FastNoise.Internal;
 
 namespace Tedd.FastNoise.Procedural;
 
@@ -87,29 +88,69 @@ public sealed class CompiledProceduralGraph
             _execute(inputs.Slice(i * InputCount, InputCount), outputs.Slice(i * OutputCount, OutputCount));
     }
 
+    private unsafe struct ParallelGraphState
+    {
+        public double* InputOrigin;
+        public double* OutputOrigin;
+        public int Lanes;
+        public int TotalGroups;
+        public int SampleCount;
+        public int InputCount;
+        public int OutputCount;
+    }
+
+    private static unsafe void ExecuteGraphGroups(object? target, nint statePtr, int firstGroup, int groupCount)
+    {
+        CompiledProceduralGraph graph = (CompiledProceduralGraph)target!;
+        ref ParallelGraphState s = ref *(ParallelGraphState*)statePtr;
+        int lastGroup = firstGroup + groupCount;
+        int first = firstGroup * s.Lanes;
+        int count = lastGroup == s.TotalGroups ? s.SampleCount - first : groupCount * s.Lanes;
+        graph.FillSequential(
+            new ReadOnlySpan<double>(s.InputOrigin + first * s.InputCount, count * s.InputCount),
+            new Span<double>(s.OutputOrigin + first * s.OutputCount, count * s.OutputCount),
+            count,
+            wide: true);
+    }
+
     private unsafe void FillParallel(ReadOnlySpan<double> inputs, Span<double> outputs, int sampleCount)
     {
         int lanes = _executeWide is null ? 1 : Vector<float>.Count;
         int groups = sampleCount / lanes;
-        int workers = Math.Min(Environment.ProcessorCount, sampleCount / 1024);
-        int groupsPerWorker = 1 + (groups - 1) / workers;
+        if (groups <= 1)
+        {
+            FillSequential(inputs, outputs, sampleCount, wide: true);
+            return;
+        }
+
+        long costPerSample = 0;
+        for (int i = 0; i < _nodes.Length; i++)
+        {
+            ProceduralNode n = _nodes[i];
+            if (n.NoiseRequest is { } req)
+            {
+                costPerSample += NoiseWorkPool.EstimateKernelCost(req.NoiseType, req.FractalType == FractalType.None ? 1 : req.Octaves, n.Operation == ProceduralOperation.Noise3D);
+            }
+        }
+        long workUnits = (long)sampleCount * Math.Max(4, costPerSample + (_nodes.Length >> 3));
 
         // Partition whole SIMD groups so every record uses exactly the same SIMD/scalar path as
         // a sequential fill. Only the final range may contain the original scalar tail.
         fixed (double* inputOrigin = inputs)
         fixed (double* outputOrigin = outputs)
         {
-            nint inputAddress = (nint)inputOrigin, outputAddress = (nint)outputOrigin;
-            System.Threading.Tasks.Parallel.For(0, workers, worker =>
+            ParallelGraphState state = new()
             {
-                int firstGroup = worker * groupsPerWorker;
-                if (firstGroup >= groups) return;
-                int lastGroup = firstGroup + Math.Min(groups - firstGroup, groupsPerWorker);
-                int first = firstGroup * lanes;
-                int count = lastGroup == groups ? sampleCount - first : (lastGroup - firstGroup) * lanes;
-                FillSequential(new ReadOnlySpan<double>((double*)inputAddress + first * InputCount, count * InputCount),
-                    new Span<double>((double*)outputAddress + first * OutputCount, count * OutputCount), count, true);
-            });
+                InputOrigin = inputOrigin,
+                OutputOrigin = outputOrigin,
+                Lanes = lanes,
+                TotalGroups = groups,
+                SampleCount = sampleCount,
+                InputCount = InputCount,
+                OutputCount = OutputCount,
+            };
+
+            NoiseWorkPool.Execute(groups, workUnits, &ExecuteGraphGroups, this, (nint)(&state));
         }
     }
 

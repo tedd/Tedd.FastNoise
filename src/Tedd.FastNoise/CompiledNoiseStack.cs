@@ -142,7 +142,7 @@ public sealed class CompiledNoiseStack
     /// <param name="region">Where to sample and how densely.</param>
     /// <param name="backend">Execution strategy.</param>
     /// <exception cref="ArgumentException"><paramref name="destination"/> is too small.</exception>
-    public void Fill(Span<float> destination, in GridRegion2D region, NoiseBackend backend = NoiseBackend.Auto)
+    public unsafe void Fill(Span<float> destination, in GridRegion2D region, NoiseBackend backend = NoiseBackend.Auto)
     {
         region.Validate(destination.Length);
 
@@ -160,19 +160,26 @@ public sealed class CompiledNoiseStack
 
         bool wide = backend != NoiseBackend.Scalar && IsVectorised;
         bool parallel = UseParallel(backend, region.SampleCount);
-        GridRegion2D captured = region;
 
-        if (wide)
+        if (!parallel || region.Height <= 1)
         {
-            RowScheduler.Run(destination, region.Height, parallel,
-                (buffer, first, count) => StackFill.Rows2<VectorOps, Vector<float>, Vector<int>>(
-                    layers, captured, buffer, first, count));
+            if (wide)
+            {
+                StackFill.Rows2<VectorOps, Vector<float>, Vector<int>>(layers, region, destination, 0, region.Height);
+            }
+            else
+            {
+                StackFill.Rows2<ScalarOps, float, int>(layers, region, destination, 0, region.Height);
+            }
+            return;
         }
-        else
+
+        long workUnits = EstimateStackWork(layers, region.SampleCount, is3D: false);
+        fixed (float* destPtr = destination)
         {
-            RowScheduler.Run(destination, region.Height, parallel,
-                (buffer, first, count) => StackFill.Rows2<ScalarOps, float, int>(
-                    layers, captured, buffer, first, count));
+            StackFill2State state = new() { Region = region, Destination = destPtr, Length = destination.Length };
+            delegate*<object?, nint, int, int, void> cb = wide ? &ExecuteWideStackRows2 : &ExecuteScalarStackRows2;
+            RowScheduler.Run(destination, region.Height, true, workUnits, cb, layers, (nint)(&state));
         }
     }
 
@@ -181,7 +188,7 @@ public sealed class CompiledNoiseStack
     /// <param name="region">Where to sample and how densely.</param>
     /// <param name="backend">Execution strategy.</param>
     /// <exception cref="ArgumentException"><paramref name="destination"/> is too small.</exception>
-    public void Fill(Span<float> destination, in GridRegion3D region, NoiseBackend backend = NoiseBackend.Auto)
+    public unsafe void Fill(Span<float> destination, in GridRegion3D region, NoiseBackend backend = NoiseBackend.Auto)
     {
         region.Validate(destination.Length);
 
@@ -201,21 +208,78 @@ public sealed class CompiledNoiseStack
 
         bool wide = backend != NoiseBackend.Scalar && IsVectorised;
         bool parallel = UseParallel(backend, region.SampleCount);
-        GridRegion3D captured = region;
         int totalRows = region.Height * region.Depth;
 
-        if (wide)
+        if (!parallel || totalRows <= 1)
         {
-            RowScheduler.Run(destination, totalRows, parallel,
-                (buffer, first, count) => StackFill.Rows3<VectorOps, Vector<float>, Vector<int>>(
-                    layers, captured, buffer, first, count));
+            if (wide)
+            {
+                StackFill.Rows3<VectorOps, Vector<float>, Vector<int>>(layers, region, destination, 0, totalRows);
+            }
+            else
+            {
+                StackFill.Rows3<ScalarOps, float, int>(layers, region, destination, 0, totalRows);
+            }
+            return;
         }
-        else
+
+        long workUnits = EstimateStackWork(layers, region.SampleCount, is3D: true);
+        fixed (float* destPtr = destination)
         {
-            RowScheduler.Run(destination, totalRows, parallel,
-                (buffer, first, count) => StackFill.Rows3<ScalarOps, float, int>(
-                    layers, captured, buffer, first, count));
+            StackFill3State state = new() { Region = region, Destination = destPtr, Length = destination.Length };
+            delegate*<object?, nint, int, int, void> cb = wide ? &ExecuteWideStackRows3 : &ExecuteScalarStackRows3;
+            RowScheduler.Run(destination, totalRows, true, workUnits, cb, layers, (nint)(&state));
         }
+    }
+
+    private static long EstimateStackWork(ResolvedLayer[] layers, int sampleCount, bool is3D)
+    {
+        long perSample = 0;
+        for (int i = 0; i < layers.Length; i++)
+        {
+            ref readonly ResolvedLayer layer = ref layers[i];
+            int oct = layer.Fractal.Type == FractalType.None ? 1 : layer.Octaves;
+            perSample += NoiseWorkPool.EstimateKernelCost(layer.Kernel.NoiseType, oct, is3D);
+        }
+        return sampleCount * Math.Max(1, perSample);
+    }
+
+    private unsafe struct StackFill2State
+    {
+        public GridRegion2D Region;
+        public float* Destination;
+        public int Length;
+    }
+
+    private unsafe struct StackFill3State
+    {
+        public GridRegion3D Region;
+        public float* Destination;
+        public int Length;
+    }
+
+    private static unsafe void ExecuteWideStackRows2(object? target, nint statePtr, int first, int count)
+    {
+        ref StackFill2State s = ref *(StackFill2State*)statePtr;
+        StackFill.Rows2<VectorOps, Vector<float>, Vector<int>>((ResolvedLayer[])target!, s.Region, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteScalarStackRows2(object? target, nint statePtr, int first, int count)
+    {
+        ref StackFill2State s = ref *(StackFill2State*)statePtr;
+        StackFill.Rows2<ScalarOps, float, int>((ResolvedLayer[])target!, s.Region, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteWideStackRows3(object? target, nint statePtr, int first, int count)
+    {
+        ref StackFill3State s = ref *(StackFill3State*)statePtr;
+        StackFill.Rows3<VectorOps, Vector<float>, Vector<int>>((ResolvedLayer[])target!, s.Region, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteScalarStackRows3(object? target, nint statePtr, int first, int count)
+    {
+        ref StackFill3State s = ref *(StackFill3State*)statePtr;
+        StackFill.Rows3<ScalarOps, float, int>((ResolvedLayer[])target!, s.Region, new Span<float>(s.Destination, s.Length), first, count);
     }
 
     /// <summary>Allocates an array and fills it with the whole stack.</summary>

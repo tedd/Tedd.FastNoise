@@ -42,7 +42,7 @@ public sealed partial class NoiseGenerator
     /// <param name="backend">Execution strategy. <see cref="NoiseBackend.Auto"/> picks per call.</param>
     /// <exception cref="ArgumentException"><paramref name="destination"/> is too small.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="region"/> has a non-positive dimension or step.</exception>
-    public void Fill(Span<float> destination, in GridRegion2D region, NoiseBackend backend = NoiseBackend.Auto)
+    public unsafe void Fill(Span<float> destination, in GridRegion2D region, NoiseBackend backend = NoiseBackend.Auto)
     {
         region.Validate(destination.Length);
 
@@ -57,29 +57,55 @@ public sealed partial class NoiseGenerator
 
         KernelConfig kernel = BuildKernelConfig();
         FractalConfig fractal = BuildFractalConfig();
-        int seed = _seed;
-        float frequency = _frequency;
-        GridRegion2D captured = region;
+        long workUnits = (long)region.SampleCount * NoiseWorkPool.EstimateKernelCost(_noiseType, _fractalType == FractalType.None ? 1 : octaves, is3D: false);
 
         if (_noiseType == NoiseType.OpenSimplex2S)
         {
             FastNoiseLiteCore core = ReferenceCore();
-            RowScheduler.Run(destination, region.Height, plan.Parallel,
-                (buffer, first, count) => GridFill.ReferenceRows2(core, captured, buffer, first, count));
+            if (!plan.Parallel || region.Height <= 1)
+            {
+                GridFill.ReferenceRows2(core, region, destination, 0, region.Height);
+                return;
+            }
+
+            fixed (float* destPtr = destination)
+            {
+                RefFill2State state = new() { Region = region, Destination = destPtr, Length = destination.Length };
+                RowScheduler.Run(destination, region.Height, true, workUnits, &ExecuteRefRows2, core, (nint)(&state));
+            }
             return;
         }
 
-        if (plan.Wide)
+        if (!plan.Parallel || region.Height <= 1)
         {
-            RowScheduler.Run(destination, region.Height, plan.Parallel,
-                (buffer, first, count) => GridFill.Rows2<VectorOps, Vector<float>, Vector<int>>(
-                    kernel, fractal, seed, frequency, captured, octaves, fade, buffer, first, count));
+            if (plan.Wide)
+            {
+                GridFill.Rows2<VectorOps, Vector<float>, Vector<int>>(kernel, fractal, _seed, _frequency, region, octaves, fade, destination, 0, region.Height);
+            }
+            else
+            {
+                GridFill.Rows2<ScalarOps, float, int>(kernel, fractal, _seed, _frequency, region, octaves, fade, destination, 0, region.Height);
+            }
+            return;
         }
-        else
+
+        fixed (float* destPtr = destination)
         {
-            RowScheduler.Run(destination, region.Height, plan.Parallel,
-                (buffer, first, count) => GridFill.Rows2<ScalarOps, float, int>(
-                    kernel, fractal, seed, frequency, captured, octaves, fade, buffer, first, count));
+            Fill2State state = new()
+            {
+                Kernel = kernel,
+                Fractal = fractal,
+                Seed = _seed,
+                Frequency = _frequency,
+                Region = region,
+                Octaves = octaves,
+                Fade = fade,
+                Destination = destPtr,
+                Length = destination.Length,
+            };
+
+            delegate*<object?, nint, int, int, void> cb = plan.Wide ? &ExecuteWideRows2 : &ExecuteScalarRows2;
+            RowScheduler.Run(destination, region.Height, true, workUnits, cb, null, (nint)(&state));
         }
     }
 
@@ -89,7 +115,7 @@ public sealed partial class NoiseGenerator
     /// <param name="backend">Execution strategy. <see cref="NoiseBackend.Auto"/> picks per call.</param>
     /// <exception cref="ArgumentException"><paramref name="destination"/> is too small.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="region"/> has a non-positive dimension or step.</exception>
-    public void Fill(Span<float> destination, in GridRegion3D region, NoiseBackend backend = NoiseBackend.Auto)
+    public unsafe void Fill(Span<float> destination, in GridRegion3D region, NoiseBackend backend = NoiseBackend.Auto)
     {
         region.Validate(destination.Length);
 
@@ -104,31 +130,133 @@ public sealed partial class NoiseGenerator
 
         KernelConfig kernel = BuildKernelConfig();
         FractalConfig fractal = BuildFractalConfig();
-        int seed = _seed;
-        float frequency = _frequency;
-        GridRegion3D captured = region;
         int totalRows = region.Height * region.Depth;
+        long workUnits = (long)region.SampleCount * NoiseWorkPool.EstimateKernelCost(_noiseType, _fractalType == FractalType.None ? 1 : octaves, is3D: true);
 
         if (_noiseType == NoiseType.OpenSimplex2S)
         {
             FastNoiseLiteCore core = ReferenceCore();
-            RowScheduler.Run(destination, totalRows, plan.Parallel,
-                (buffer, first, count) => GridFill.ReferenceRows3(core, captured, buffer, first, count));
+            if (!plan.Parallel || totalRows <= 1)
+            {
+                GridFill.ReferenceRows3(core, region, destination, 0, totalRows);
+                return;
+            }
+
+            fixed (float* destPtr = destination)
+            {
+                RefFill3State state = new() { Region = region, Destination = destPtr, Length = destination.Length };
+                RowScheduler.Run(destination, totalRows, true, workUnits, &ExecuteRefRows3, core, (nint)(&state));
+            }
             return;
         }
 
-        if (plan.Wide)
+        if (!plan.Parallel || totalRows <= 1)
         {
-            RowScheduler.Run(destination, totalRows, plan.Parallel,
-                (buffer, first, count) => GridFill.Rows3<VectorOps, Vector<float>, Vector<int>>(
-                    kernel, fractal, seed, frequency, captured, octaves, fade, buffer, first, count));
+            if (plan.Wide)
+            {
+                GridFill.Rows3<VectorOps, Vector<float>, Vector<int>>(kernel, fractal, _seed, _frequency, region, octaves, fade, destination, 0, totalRows);
+            }
+            else
+            {
+                GridFill.Rows3<ScalarOps, float, int>(kernel, fractal, _seed, _frequency, region, octaves, fade, destination, 0, totalRows);
+            }
+            return;
         }
-        else
+
+        fixed (float* destPtr = destination)
         {
-            RowScheduler.Run(destination, totalRows, plan.Parallel,
-                (buffer, first, count) => GridFill.Rows3<ScalarOps, float, int>(
-                    kernel, fractal, seed, frequency, captured, octaves, fade, buffer, first, count));
+            Fill3State state = new()
+            {
+                Kernel = kernel,
+                Fractal = fractal,
+                Seed = _seed,
+                Frequency = _frequency,
+                Region = region,
+                Octaves = octaves,
+                Fade = fade,
+                Destination = destPtr,
+                Length = destination.Length,
+            };
+
+            delegate*<object?, nint, int, int, void> cb = plan.Wide ? &ExecuteWideRows3 : &ExecuteScalarRows3;
+            RowScheduler.Run(destination, totalRows, true, workUnits, cb, null, (nint)(&state));
         }
+    }
+
+    private unsafe struct Fill2State
+    {
+        public KernelConfig Kernel;
+        public FractalConfig Fractal;
+        public GridRegion2D Region;
+        public float* Destination;
+        public int Seed;
+        public float Frequency;
+        public int Octaves;
+        public float Fade;
+        public int Length;
+    }
+
+    private unsafe struct Fill3State
+    {
+        public KernelConfig Kernel;
+        public FractalConfig Fractal;
+        public GridRegion3D Region;
+        public float* Destination;
+        public int Seed;
+        public float Frequency;
+        public int Octaves;
+        public float Fade;
+        public int Length;
+    }
+
+    private unsafe struct RefFill2State
+    {
+        public GridRegion2D Region;
+        public float* Destination;
+        public int Length;
+    }
+
+    private unsafe struct RefFill3State
+    {
+        public GridRegion3D Region;
+        public float* Destination;
+        public int Length;
+    }
+
+    private static unsafe void ExecuteWideRows2(object? _, nint statePtr, int first, int count)
+    {
+        ref Fill2State s = ref *(Fill2State*)statePtr;
+        GridFill.Rows2<VectorOps, Vector<float>, Vector<int>>(s.Kernel, s.Fractal, s.Seed, s.Frequency, s.Region, s.Octaves, s.Fade, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteScalarRows2(object? _, nint statePtr, int first, int count)
+    {
+        ref Fill2State s = ref *(Fill2State*)statePtr;
+        GridFill.Rows2<ScalarOps, float, int>(s.Kernel, s.Fractal, s.Seed, s.Frequency, s.Region, s.Octaves, s.Fade, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteWideRows3(object? _, nint statePtr, int first, int count)
+    {
+        ref Fill3State s = ref *(Fill3State*)statePtr;
+        GridFill.Rows3<VectorOps, Vector<float>, Vector<int>>(s.Kernel, s.Fractal, s.Seed, s.Frequency, s.Region, s.Octaves, s.Fade, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteScalarRows3(object? _, nint statePtr, int first, int count)
+    {
+        ref Fill3State s = ref *(Fill3State*)statePtr;
+        GridFill.Rows3<ScalarOps, float, int>(s.Kernel, s.Fractal, s.Seed, s.Frequency, s.Region, s.Octaves, s.Fade, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteRefRows2(object? target, nint statePtr, int first, int count)
+    {
+        ref RefFill2State s = ref *(RefFill2State*)statePtr;
+        GridFill.ReferenceRows2((FastNoiseLiteCore)target!, s.Region, new Span<float>(s.Destination, s.Length), first, count);
+    }
+
+    private static unsafe void ExecuteRefRows3(object? target, nint statePtr, int first, int count)
+    {
+        ref RefFill3State s = ref *(RefFill3State*)statePtr;
+        GridFill.ReferenceRows3((FastNoiseLiteCore)target!, s.Region, new Span<float>(s.Destination, s.Length), first, count);
     }
 
     /// <summary>Allocates an array and fills it with 2D noise over <paramref name="region"/>.</summary>
