@@ -1,4 +1,7 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace Tedd.FastNoise.Internal.Kernels;
 
@@ -49,6 +52,18 @@ internal static class OpenSimplex2Kernel
         where TF : struct
         where TI : struct
     {
+        if (Avx2.IsSupported
+            && typeof(TF) == typeof(Vector<float>)
+            && Vector<float>.Count == Vector256<float>.Count
+            && (typeof(TOps) == typeof(VectorOps) || typeof(TOps) == typeof(ProceduralVectorOps)))
+        {
+            Vector256<float> res = GridFillOpenSimplex2.Sample2Avx2(
+                Unsafe.As<TI, Vector256<int>>(ref seed),
+                Unsafe.As<TF, Vector256<float>>(ref x),
+                Unsafe.As<TF, Vector256<float>>(ref y));
+            return Unsafe.As<Vector256<float>, TF>(ref res);
+        }
+
         TI i = NoiseMath.FastFloor<TOps, TF, TI>(x);
         TI j = NoiseMath.FastFloor<TOps, TF, TI>(y);
 
@@ -110,6 +125,19 @@ internal static class OpenSimplex2Kernel
         where TF : struct
         where TI : struct
     {
+        if (Avx2.IsSupported
+            && typeof(TF) == typeof(Vector<float>)
+            && Vector<float>.Count == Vector256<float>.Count
+            && (typeof(TOps) == typeof(VectorOps) || typeof(TOps) == typeof(ProceduralVectorOps)))
+        {
+            Vector256<float> res = GridFillOpenSimplex2.Sample3Avx2(
+                Unsafe.As<TI, Vector256<int>>(ref seed),
+                Unsafe.As<TF, Vector256<float>>(ref x),
+                Unsafe.As<TF, Vector256<float>>(ref y),
+                Unsafe.As<TF, Vector256<float>>(ref z));
+            return Unsafe.As<Vector256<float>, TF>(ref res);
+        }
+
         TI i = NoiseMath.FastRound<TOps, TF, TI>(x);
         TI j = NoiseMath.FastRound<TOps, TF, TI>(y);
         TI k = NoiseMath.FastRound<TOps, TF, TI>(z);

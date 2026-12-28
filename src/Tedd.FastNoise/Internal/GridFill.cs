@@ -141,7 +141,8 @@ internal static class GridFill
         where TI : struct
     {
         if (typeof(TOps) == typeof(VectorOps)
-            && GridFillRowCache.TryRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase))
+            && (GridFillOpenSimplex2.TryRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase)
+                || GridFillRowCache.TryRows2(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase)))
         {
             return;
         }
@@ -477,7 +478,8 @@ internal static class GridFill
         where TI : struct
     {
         if (typeof(TOps) == typeof(VectorOps)
-            && GridFillRowCache.TryRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase))
+            && (GridFillOpenSimplex2.TryRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase)
+                || GridFillRowCache.TryRows3(kernel, fractal, seed, frequency, region, octaves, lastOctaveFade, destination, firstRow, rowCount, destRowBase)))
         {
             return;
         }

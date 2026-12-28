@@ -1,4 +1,7 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace Tedd.FastNoise.Internal.Kernels;
 
@@ -367,6 +370,23 @@ internal static class FractalKernel
         where TI : struct
         where TKernel : struct, INoiseKernel3D<TOps, TF, TI>
     {
+        if (Avx2.IsSupported
+            && typeof(TKernel) == typeof(OpenSimplex2Policy3D<TOps, TF, TI>)
+            && typeof(TF) == typeof(Vector<float>)
+            && Vector<float>.Count == Vector256<float>.Count
+            && (typeof(TOps) == typeof(VectorOps) || typeof(TOps) == typeof(ProceduralVectorOps))
+            && fractal.WeightedStrength == 0f
+            && lastOctaveFade == 1f)
+        {
+            Vector256<float> res = GridFillOpenSimplex2.EvaluateFBm3Avx2(
+                seed, fractal.Bounding, fractal.Lacunarity, fractal.Gain,
+                Unsafe.As<TF, Vector256<float>>(ref x),
+                Unsafe.As<TF, Vector256<float>>(ref y),
+                Unsafe.As<TF, Vector256<float>>(ref z),
+                octaves);
+            return Unsafe.As<Vector256<float>, TF>(ref res);
+        }
+
         TF sum = TOps.F(0f);
         TF amp = TOps.F(fractal.Bounding);
         TF lacunarity = TOps.F(fractal.Lacunarity);
