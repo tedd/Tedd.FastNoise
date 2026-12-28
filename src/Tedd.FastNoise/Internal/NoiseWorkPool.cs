@@ -116,14 +116,17 @@ internal static unsafe class NoiseWorkPool
     private static int s_activeCallers;
     private static int s_recentPeakCallers = 1;
     private static long s_recentPeakTimestamp;
-    private static int s_startedWorkerCount;
+    private static ulong s_startedWorkersMask;
 
     // Dynamic external-load contention tracking with hysteresis (prevents affinity/mode thrashing)
     private static int s_lastL3ContentionScore;
     private static volatile bool s_lastL3Contended;
 
-    // Bounded spin window (~1.5 ms) before parking workers -> sub-us burst dispatch and 0% idle CPU.
-    private static readonly long s_workerSpinTicks = Math.Max(1, Stopwatch.Frequency / 700);
+    // Bounded spin window (~0.5 ms) before parking workers -> sub-us burst dispatch and 0% idle CPU.
+    private static readonly long s_workerSpinTicks = Math.Max(1, Stopwatch.Frequency / 2000);
+    // Genuine OS preemption threshold (~100 us) for contention feedback: well above normal chunk skew
+    // (~3-15 us) yet sensitive enough to spill immediately when Last L3 is externally saturated.
+    private static readonly long s_slowWaitTicks = Math.Max(1, Stopwatch.Frequency / 10_000);
     // Short concurrency-burst memory (~25 ms) so concurrent chunk generators share cores smoothly.
     private static readonly long s_callerDecayTicks = Math.Max(1, Stopwatch.Frequency / 40);
 
@@ -272,9 +275,9 @@ internal static unsafe class NoiseWorkPool
             return new DispatchDecision(helpers + 1, ConfinedToLastL3: true, SpilloverTriggeredByContention: false, activeCallers, 0, helpers);
         }
 
-        if (contended && topo.SpilloverPhysicalCount > 0)
+        if (contended && !multiL3HeavySpill && topo.SpilloverPhysicalCount > 0)
         {
-            // Last L3 is externally loaded: prioritize unloaded spillover L3 domain (physical + SMT, excluding Core 0).
+            // Last L3 is externally loaded on a moderate fill: spill cleanly onto unloaded spillover L3 (excluding Core 0).
             int start = topo.SpilloverPhysicalStartIndex;
             int spillAvail = BitOperations.PopCount(s_spillAllNoCore0Mask);
             int avail = Math.Min(Math.Max(1, spillAvail), desiredShards - 1);
@@ -416,7 +419,8 @@ internal static unsafe class NoiseWorkPool
 
             if (contended)
             {
-                // External load on Last L3: take unloaded spillover L3 physical first, then spillover SMT.
+                // External load on Last L3: take unloaded spillover L3 physical first, then spillover SMT,
+                // and for heavy multi-CCD fills still include remaining Last L3 physical cores for work-stealing.
                 picked = PickLowBits(free & s_spillPhysicalNoCore0Mask, remaining, out int taken);
                 remaining -= taken;
                 if (remaining > 0)
@@ -424,6 +428,11 @@ internal static unsafe class NoiseWorkPool
                     ulong extra = PickLowBits((free & s_spillAllNoCore0Mask) & ~picked, remaining, out taken);
                     picked |= extra;
                     remaining -= taken;
+                }
+                if (remaining > 0 && workUnits >= 200_000)
+                {
+                    ulong extra = PickLowBits((free & s_lastL3PhysicalMask) & ~picked, remaining, out taken);
+                    picked |= extra;
                 }
             }
             else if (confinedLastL3 && !concurrentMultiCaller)
@@ -533,12 +542,12 @@ internal static unsafe class NoiseWorkPool
         }
 
         int helperCount = BitOperations.PopCount(claimedMask);
-        int highestSlot = 64 - BitOperations.LeadingZeroCount(claimedMask);
-        EnsureWorkersStarted(highestSlot);
+        EnsureWorkersStarted(claimedMask);
 
-        // Dynamic chunking (~4 chunks/shard) absorbs preemption and load imbalance across workers
-        // while keeping atomic contention minimal.
-        int targetChunks = Math.Min(totalUnits, (helperCount + 1) * 4);
+        // Dynamic chunking (~8 chunks/shard when rows permit) minimizes tail straggler wait
+        // while absorbing preemption and keeping atomic claim overhead negligible.
+        int shards = helperCount + 1;
+        int targetChunks = totalUnits >= shards * 16 ? shards * 8 : Math.Min(totalUnits, shards * 4);
         int chunkSize = Math.Max(1, (totalUnits + targetChunks - 1) / targetChunks);
 
         ref JobState job = ref s_jobSlots[slotIndex];
@@ -649,13 +658,17 @@ internal static unsafe class NoiseWorkPool
         // Worker is actively executing a chunk: spin/yield without ever calling Thread.Sleep(1).
         SpinWait spin = default;
         int spins = 0;
+        long waitStart = 0;
         while (Volatile.Read(ref s_wakeStates[workerIndex].GenState) != doneVal)
         {
             spin.SpinOnce(sleep1Threshold: -1);
-            spins++;
+            if (++spins == 64)
+            {
+                waitStart = Stopwatch.GetTimestamp();
+            }
         }
 
-        return spins > 64 ? 2 : 0;
+        return waitStart != 0 && (Stopwatch.GetTimestamp() - waitStart) >= s_slowWaitTicks ? 2 : 0;
     }
 
     private static void UpdateContentionFeedback(
@@ -670,7 +683,7 @@ internal static unsafe class NoiseWorkPool
         if (!plan.SpilloverTriggeredByContention && lastL3Dispatched >= 2)
         {
             bool starved = (lastL3Cancelled * 2 >= lastL3Dispatched)
-                || (lastL3SlowWaits >= 2 && lastL3SlowWaits > spillSlowWaits)
+                || (lastL3SlowWaits >= 3 && lastL3SlowWaits >= spillSlowWaits + 2)
                 || (plan.ConfinedToLastL3 && lastL3Dispatched >= 3 && callerUnits * 2 > totalUnits);
 
             if (starved)
@@ -714,18 +727,25 @@ internal static unsafe class NoiseWorkPool
         }
     }
 
-    private static void EnsureWorkersStarted(int neededCount)
+    private static void EnsureWorkersStarted(ulong claimedMask)
     {
-        int capped = Math.Min(neededCount, s_workers.Length);
-        if (Volatile.Read(ref s_startedWorkerCount) >= capped)
+        if ((Volatile.Read(ref s_startedWorkersMask) & claimedMask) == claimedMask)
         {
             return;
         }
 
         lock (s_startLock)
         {
-            for (int i = 0; i < capped; i++)
+            ulong missing = claimedMask & ~s_startedWorkersMask;
+            while (missing != 0)
             {
+                int i = BitOperations.TrailingZeroCount(missing);
+                missing &= missing - 1;
+                if (i >= s_workers.Length)
+                {
+                    break;
+                }
+
                 if (s_wakeStates[i].Started == 0)
                 {
                     WorkerEntry entry = s_workers[i];
@@ -740,9 +760,9 @@ internal static unsafe class NoiseWorkPool
                     s_wakeStates[i].Started = 1;
                     thread.Start(entry);
                 }
-            }
 
-            Volatile.Write(ref s_startedWorkerCount, Math.Max(s_startedWorkerCount, capped));
+                s_startedWorkersMask |= 1UL << i;
+            }
         }
     }
 
@@ -759,6 +779,7 @@ internal static unsafe class NoiseWorkPool
 
         long seenGen = 0;
         long lastWorkTimestamp = Stopwatch.GetTimestamp();
+        int spinIters = 0;
 
         while (true)
         {
@@ -768,9 +789,9 @@ internal static unsafe class NoiseWorkPool
 
             if (gen == seenGen || phase != PhaseDispatched)
             {
-                if (Stopwatch.GetTimestamp() - lastWorkTimestamp < s_workerSpinTicks)
+                if ((++spinIters & 15) != 0 || Stopwatch.GetTimestamp() - lastWorkTimestamp < s_workerSpinTicks)
                 {
-                    Thread.SpinWait(32);
+                    Thread.SpinWait(64);
                     continue;
                 }
 
@@ -784,6 +805,7 @@ internal static unsafe class NoiseWorkPool
                     entry.WakeEvent.WaitOne();
                     Volatile.Write(ref s_wakeStates[id].SleepState, WorkerSpinning);
                     lastWorkTimestamp = Stopwatch.GetTimestamp();
+                    spinIters = 0;
                     continue;
                 }
 
@@ -795,11 +817,13 @@ internal static unsafe class NoiseWorkPool
             {
                 // Caller already completed all work and cancelled this generation. Do not touch job state.
                 seenGen = gen;
+                spinIters = 0;
                 continue;
             }
 
             seenGen = gen;
             lastWorkTimestamp = Stopwatch.GetTimestamp();
+            spinIters = 0;
 
             int slotIndex = s_wakeStates[id].JobSlotIndex;
             ref JobState job = ref s_jobSlots[slotIndex];
