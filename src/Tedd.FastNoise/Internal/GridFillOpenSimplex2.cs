@@ -422,6 +422,183 @@ internal static class GridFillOpenSimplex2
         return sum;
     }
 
+    /// <summary>
+    /// Evaluates unweighted, unfaded 3D OpenSimplex2 ridged fractal noise in one method call with
+    /// the compact 2-pass branchless lattice loop directly inside the octave loop (zero per-octave calls).
+    /// </summary>
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static Vector256<float> EvaluateRidged3Avx2(
+        int seed, float bounding, float lacunarity, float gain,
+        Vector256<float> vx, Vector256<float> vy, Vector256<float> vz, int octaves)
+    {
+        Vector256<float> sum = Vector256<float>.Zero;
+        Vector256<float> amp = Vector256.Create(bounding);
+        Vector256<float> vLac = Vector256.Create(lacunarity);
+        Vector256<float> vGain = Vector256.Create(gain);
+        Vector256<int> vSeed = Vector256.Create(seed);
+        Vector256<int> vOneI = Vector256.Create(1);
+        Vector256<float> signBit = Vector256.Create(-0.0f);
+        Vector256<float> absMask = Vector256.Create(0x7FFF_FFFF).AsSingle();
+        Vector256<float> vNegTwo = Vector256.Create(-2f);
+        Vector256<float> half = Vector256.Create(0.5f);
+        Vector256<float> negOne = Vector256.Create(-1f);
+        Vector256<float> zero = Vector256<float>.Zero;
+        Vector256<float> oneF = Vector256.Create(1f);
+        Vector256<int> px = Vector256.Create(Hashing.PrimeX);
+        Vector256<int> py = Vector256.Create(Hashing.PrimeY);
+        Vector256<int> pz = Vector256.Create(Hashing.PrimeZ);
+        int last = octaves - 1;
+
+        for (int octave = 0; ; octave++)
+        {
+            Vector256<int> s = vSeed;
+            Vector256<int> i = Avx.ConvertToVector256Int32WithTruncation(Avx.Add(vx, Avx.Xor(half, Avx.And(vx, signBit))));
+            Vector256<int> j = Avx.ConvertToVector256Int32WithTruncation(Avx.Add(vy, Avx.Xor(half, Avx.And(vy, signBit))));
+            Vector256<int> k = Avx.ConvertToVector256Int32WithTruncation(Avx.Add(vz, Avx.Xor(half, Avx.And(vz, signBit))));
+
+            Vector256<float> x0 = Avx.Subtract(vx, Avx.ConvertToVector256Single(i));
+            Vector256<float> y0 = Avx.Subtract(vy, Avx.ConvertToVector256Single(j));
+            Vector256<float> z0 = Avx.Subtract(vz, Avx.ConvertToVector256Single(k));
+
+            Vector256<int> xNSign = Avx2.Or(Avx.ConvertToVector256Int32WithTruncation(Avx.Subtract(negOne, x0)), vOneI);
+            Vector256<int> yNSign = Avx2.Or(Avx.ConvertToVector256Int32WithTruncation(Avx.Subtract(negOne, y0)), vOneI);
+            Vector256<int> zNSign = Avx2.Or(Avx.ConvertToVector256Int32WithTruncation(Avx.Subtract(negOne, z0)), vOneI);
+
+            Vector256<float> xNSignF = Avx.ConvertToVector256Single(xNSign);
+            Vector256<float> yNSignF = Avx.ConvertToVector256Single(yNSign);
+            Vector256<float> zNSignF = Avx.ConvertToVector256Single(zNSign);
+
+            Vector256<float> ax0 = Avx.Multiply(xNSignF, Avx.Xor(x0, signBit));
+            Vector256<float> ay0 = Avx.Multiply(yNSignF, Avx.Xor(y0, signBit));
+            Vector256<float> az0 = Avx.Multiply(zNSignF, Avx.Xor(z0, signBit));
+
+            i = Avx2.MultiplyLow(i, px);
+            j = Avx2.MultiplyLow(j, py);
+            k = Avx2.MultiplyLow(k, pz);
+
+            Vector256<int> xNSignPx = Avx2.MultiplyLow(xNSign, px);
+            Vector256<int> yNSignPy = Avx2.MultiplyLow(yNSign, py);
+            Vector256<int> zNSignPz = Avx2.MultiplyLow(zNSign, pz);
+
+            Vector256<float> value = zero;
+            Vector256<float> a = Avx.Subtract(
+                Avx.Subtract(Vector256.Create(0.6f), Avx.Multiply(x0, x0)),
+                Avx.Add(Avx.Multiply(y0, y0), Avx.Multiply(z0, z0)));
+
+            for (int pass = 0; ; pass++)
+            {
+                {
+                    Vector256<float> a2 = Avx.Multiply(a, a);
+                    value = Avx.Add(value, Avx.And(Avx.CompareGreaterThan(a, zero), Avx.Multiply(Avx.Multiply(a2, a2), Grad3(s, i, j, k, x0, y0, z0))));
+                }
+                {
+                    Vector256<float> leanX = Avx.And(Avx.CompareNotLessThan(ax0, ay0), Avx.CompareNotLessThan(ax0, az0));
+                    Vector256<float> leanY = Avx.And(Avx.CompareGreaterThan(ay0, ax0), Avx.CompareNotLessThan(ay0, az0));
+                    Vector256<float> leanXY = Avx.Or(leanX, leanY);
+
+                    Vector256<float> axis = Avx.BlendVariable(Avx.BlendVariable(az0, ay0, leanY), ax0, leanX);
+                    Vector256<float> b = Avx.Subtract(Avx.Add(Avx.Add(a, axis), axis), oneF);
+
+                    Vector256<int> ni = Avx2.Subtract(i, Avx2.And(leanX.AsInt32(), xNSignPx));
+                    Vector256<int> nj = Avx2.Subtract(j, Avx2.And(leanY.AsInt32(), yNSignPy));
+                    Vector256<int> nk = Avx2.Subtract(k, Avx2.AndNot(leanXY.AsInt32(), zNSignPz));
+
+                    Vector256<float> nx = Avx.Add(x0, Avx.And(leanX, xNSignF));
+                    Vector256<float> ny = Avx.Add(y0, Avx.And(leanY, yNSignF));
+                    Vector256<float> nz = Avx.Add(z0, Avx.AndNot(leanXY, zNSignF));
+
+                    Vector256<float> b2 = Avx.Multiply(b, b);
+                    value = Avx.Add(value, Avx.And(Avx.CompareGreaterThan(b, zero), Avx.Multiply(Avx.Multiply(b2, b2), Grad3(s, ni, nj, nk, nx, ny, nz))));
+                }
+
+                if (pass == 1) break;
+
+                ax0 = Avx.Subtract(half, ax0);
+                ay0 = Avx.Subtract(half, ay0);
+                az0 = Avx.Subtract(half, az0);
+
+                x0 = Avx.Multiply(xNSignF, ax0);
+                y0 = Avx.Multiply(yNSignF, ay0);
+                z0 = Avx.Multiply(zNSignF, az0);
+
+                a = Avx.Add(a, Avx.Subtract(Avx.Subtract(Vector256.Create(0.75f), ax0), Avx.Add(ay0, az0)));
+
+                i = Avx2.Add(i, Avx2.And(Avx2.ShiftRightArithmetic(xNSign, 1), px));
+                j = Avx2.Add(j, Avx2.And(Avx2.ShiftRightArithmetic(yNSign, 1), py));
+                k = Avx2.Add(k, Avx2.And(Avx2.ShiftRightArithmetic(zNSign, 1), pz));
+
+                Vector256<int> zeroI = Vector256<int>.Zero;
+                xNSign = Avx2.Subtract(zeroI, xNSign);
+                yNSign = Avx2.Subtract(zeroI, yNSign);
+                zNSign = Avx2.Subtract(zeroI, zNSign);
+                xNSignF = Avx.Xor(xNSignF, signBit);
+                yNSignF = Avx.Xor(yNSignF, signBit);
+                zNSignF = Avx.Xor(zNSignF, signBit);
+                xNSignPx = Avx2.Subtract(zeroI, xNSignPx);
+                yNSignPy = Avx2.Subtract(zeroI, yNSignPy);
+                zNSignPz = Avx2.Subtract(zeroI, zNSignPz);
+                s = Avx2.Xor(s, Vector256.Create(-1));
+            }
+
+            Vector256<float> noise = Avx.And(Avx.Multiply(value, Vector256.Create(Scale3D)), absMask);
+            sum = Avx.Add(sum, Avx.Multiply(Avx.Add(Avx.Multiply(noise, vNegTwo), oneF), amp));
+            if (octave == last) break;
+
+            vSeed = Avx2.Add(vSeed, vOneI);
+            vx = Avx.Multiply(vx, vLac);
+            vy = Avx.Multiply(vy, vLac);
+            vz = Avx.Multiply(vz, vLac);
+            amp = Avx.Multiply(amp, vGain);
+        }
+
+        return sum;
+    }
+
+    /// <summary>Direct single-call 3D OpenSimplex2 (DefaultOpenSimplex2) single-octave evaluator for compiled procedural graphs.</summary>
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static Vector<float> EvalDefaultSingle3(
+        int seed, float frequency, Vector<float> x, Vector<float> y, Vector<float> z)
+    {
+        Vector256<float> vFreq = Vector256.Create(frequency);
+        Vector256<float> vx = Avx.Multiply(x.AsVector256(), vFreq);
+        Vector256<float> vy = Avx.Multiply(y.AsVector256(), vFreq);
+        Vector256<float> vz = Avx.Multiply(z.AsVector256(), vFreq);
+        Vector256<float> r = Avx.Multiply(Avx.Add(Avx.Add(vx, vy), vz), Vector256.Create(R3));
+        return Sample3Avx2(Vector256.Create(seed), Avx.Subtract(r, vx), Avx.Subtract(r, vy), Avx.Subtract(r, vz)).AsVector();
+    }
+
+    /// <summary>Direct single-call 3D OpenSimplex2 (DefaultOpenSimplex2) fBm evaluator for compiled procedural graphs.</summary>
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static Vector<float> EvalDefaultFBm3(
+        int seed, float frequency, float bounding, float lacunarity, float gain,
+        Vector<float> x, Vector<float> y, Vector<float> z, int octaves)
+    {
+        Vector256<float> vFreq = Vector256.Create(frequency);
+        Vector256<float> vx = Avx.Multiply(x.AsVector256(), vFreq);
+        Vector256<float> vy = Avx.Multiply(y.AsVector256(), vFreq);
+        Vector256<float> vz = Avx.Multiply(z.AsVector256(), vFreq);
+        Vector256<float> r = Avx.Multiply(Avx.Add(Avx.Add(vx, vy), vz), Vector256.Create(R3));
+        return EvaluateFBm3Avx2(seed, bounding, lacunarity, gain, Avx.Subtract(r, vx), Avx.Subtract(r, vy), Avx.Subtract(r, vz), octaves).AsVector();
+    }
+
+    /// <summary>Direct single-call 3D OpenSimplex2 (DefaultOpenSimplex2) ridged evaluator for compiled procedural graphs.</summary>
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static Vector<float> EvalDefaultRidged3(
+        int seed, float frequency, float bounding, float lacunarity, float gain,
+        Vector<float> x, Vector<float> y, Vector<float> z, int octaves)
+    {
+        Vector256<float> vFreq = Vector256.Create(frequency);
+        Vector256<float> vx = Avx.Multiply(x.AsVector256(), vFreq);
+        Vector256<float> vy = Avx.Multiply(y.AsVector256(), vFreq);
+        Vector256<float> vz = Avx.Multiply(z.AsVector256(), vFreq);
+        Vector256<float> r = Avx.Multiply(Avx.Add(Avx.Add(vx, vy), vz), Vector256.Create(R3));
+        return EvaluateRidged3Avx2(seed, bounding, lacunarity, gain, Avx.Subtract(r, vx), Avx.Subtract(r, vy), Avx.Subtract(r, vz), octaves).AsVector();
+    }
+
     private interface IOctaveAccum2D
     {
         static abstract bool IsFirst { get; }

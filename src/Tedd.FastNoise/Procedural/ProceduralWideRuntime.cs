@@ -4,10 +4,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Numerics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+using Tedd.FastNoise.Internal;
 
 namespace Tedd.FastNoise.Procedural;
 
@@ -95,10 +97,44 @@ internal static class ProceduralWideRuntime
                 return Expression.Call(Expression.Constant(new ProceduralNoise(node.NoiseRequest!.Value)),
                     ProceduralRuntime.Method(typeof(ProceduralNoise), nameof(ProceduralNoise.Sample2Wide), typeof(Vector<float>), typeof(Vector<float>)), a, b());
             case ProceduralOperation.Noise3D:
-                return Expression.Call(Expression.Constant(new ProceduralNoise(node.NoiseRequest!.Value)),
+            {
+                NoiseFillRequest3D req = node.NoiseRequest!.Value;
+                if (Avx2.IsSupported
+                    && Vector<float>.Count == 8
+                    && req.NoiseType == NoiseType.OpenSimplex2
+                    && req.RotationType3D == RotationType3D.None
+                    && req.WeightedStrength == 0f
+                    && req.LastOctaveFade == 1f)
+                {
+                    if (req.FractalType == FractalType.None || (req.FractalType == FractalType.FBm && req.Octaves <= 1 && req.FractalBounding == 1f))
+                    {
+                        return Expression.Call(
+                            typeof(GridFillOpenSimplex2).GetMethod(nameof(GridFillOpenSimplex2.EvalDefaultSingle3), BindingFlags.Static | BindingFlags.NonPublic)!,
+                            Expression.Constant(req.Seed), Expression.Constant(req.Frequency), a, b(), operand(node.C));
+                    }
+                    if (req.FractalType == FractalType.FBm && req.Octaves > 1)
+                    {
+                        return Expression.Call(
+                            typeof(GridFillOpenSimplex2).GetMethod(nameof(GridFillOpenSimplex2.EvalDefaultFBm3), BindingFlags.Static | BindingFlags.NonPublic)!,
+                            Expression.Constant(req.Seed), Expression.Constant(req.Frequency),
+                            Expression.Constant(req.FractalBounding), Expression.Constant(req.Lacunarity), Expression.Constant(req.Gain),
+                            a, b(), operand(node.C), Expression.Constant(req.Octaves));
+                    }
+                    if (req.FractalType == FractalType.Ridged && req.Octaves > 1)
+                    {
+                        return Expression.Call(
+                            typeof(GridFillOpenSimplex2).GetMethod(nameof(GridFillOpenSimplex2.EvalDefaultRidged3), BindingFlags.Static | BindingFlags.NonPublic)!,
+                            Expression.Constant(req.Seed), Expression.Constant(req.Frequency),
+                            Expression.Constant(req.FractalBounding), Expression.Constant(req.Lacunarity), Expression.Constant(req.Gain),
+                            a, b(), operand(node.C), Expression.Constant(req.Octaves));
+                    }
+                }
+
+                return Expression.Call(Expression.Constant(new ProceduralNoise(req)),
                     ProceduralRuntime.Method(typeof(ProceduralNoise),
-                        node.NoiseRequest!.Value.NoiseType == NoiseType.OpenSimplex2 ? nameof(ProceduralNoise.SampleOpenSimplex3Wide) : nameof(ProceduralNoise.Sample3Wide),
+                        req.NoiseType == NoiseType.OpenSimplex2 ? nameof(ProceduralNoise.SampleOpenSimplex3Wide) : nameof(ProceduralNoise.Sample3Wide),
                         typeof(Vector<float>), typeof(Vector<float>), typeof(Vector<float>)), a, b(), operand(node.C));
+            }
             default: throw new NotSupportedException($"Unsupported SIMD operation {node.Operation}.");
         }
     }
@@ -115,6 +151,11 @@ internal static class ProceduralWideRuntime
         ref double r = ref Unsafe.Add(ref MemoryMarshal.GetReference(inputs), (nint)(uint)(baseOffset + index));
         if (Vector<float>.Count == 8)
         {
+            if (stride == 1)
+            {
+                return new(Vector256.LoadUnsafe(ref r).AsVector(), Vector256.LoadUnsafe(ref r, 4).AsVector());
+            }
+
             nint s = stride;
             nint s2 = s + s;
             nint s3 = s2 + s;
@@ -141,6 +182,13 @@ internal static class ProceduralWideRuntime
         {
             Vector256<double> lo = value.Low.AsVector256();
             Vector256<double> hi = value.High.AsVector256();
+            if (stride == 1)
+            {
+                lo.StoreUnsafe(ref r);
+                hi.StoreUnsafe(ref r, 4);
+                return;
+            }
+
             nint s = stride;
             nint s2 = s + s;
             nint s3 = s2 + s;
@@ -163,20 +211,20 @@ internal static class ProceduralWideRuntime
         }
     }
 
-    public static Vector<float> ToFloat32(DoublePair value) => Vector.Narrow(value.Low, value.High);
-    public static Vector<float> ToFloat32(Vector<int> value) => Vector.ConvertToSingle(value);
-    public static Vector<float> ToFloat32(Vector<uint> value) => Vector.ConvertToSingle(value);
-    public static DoublePair ToFloat64(Vector<float> value) => ToDouble(value);
-    public static DoublePair ToFloat64(Vector<int> value) => ToDouble(value);
-    public static DoublePair ToFloat64(Vector<uint> value) => ToDouble(value);
-    public static DoublePair ToDouble(Vector<float> value) { Vector.Widen(value, out var low, out var high); return new(low, high); }
-    public static DoublePair ToDouble(Vector<int> value) { Vector.Widen(value, out var low, out var high); return new(Vector.ConvertToDouble(low), Vector.ConvertToDouble(high)); }
-    public static DoublePair ToDouble(Vector<uint> value) { Vector.Widen(value, out var low, out var high); return new(Vector.ConvertToDouble(low), Vector.ConvertToDouble(high)); }
-    public static DoublePair BoolToDouble(Vector<int> value) => ToDouble(value & Vector<int>.One);
-    public static Vector<int> ToInt32(Vector<uint> value) => Vector.AsVectorInt32(value);
-    public static Vector<uint> ToUInt32(Vector<int> value) => Vector.AsVectorUInt32(value);
-    public static Vector<int> ToInt32(Vector<float> value) => ToInt32(ToDouble(value));
-    public static Vector<uint> ToUInt32(Vector<float> value) => ToUInt32(ToDouble(value));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> ToFloat32(DoublePair value) => Vector.Narrow(value.Low, value.High);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> ToFloat32(Vector<int> value) => Vector.ConvertToSingle(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> ToFloat32(Vector<uint> value) => Vector.ConvertToSingle(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair ToFloat64(Vector<float> value) => ToDouble(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair ToFloat64(Vector<int> value) => ToDouble(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair ToFloat64(Vector<uint> value) => ToDouble(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair ToDouble(Vector<float> value) { Vector.Widen(value, out var low, out var high); return new(low, high); }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair ToDouble(Vector<int> value) { Vector.Widen(value, out var low, out var high); return new(Vector.ConvertToDouble(low), Vector.ConvertToDouble(high)); }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair ToDouble(Vector<uint> value) { Vector.Widen(value, out var low, out var high); return new(Vector.ConvertToDouble(low), Vector.ConvertToDouble(high)); }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair BoolToDouble(Vector<int> value) => ToDouble(value & Vector<int>.One);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> ToInt32(Vector<uint> value) => Vector.AsVectorInt32(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<uint> ToUInt32(Vector<int> value) => Vector.AsVectorUInt32(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> ToInt32(Vector<float> value) => ToInt32(ToDouble(value));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<uint> ToUInt32(Vector<float> value) => ToUInt32(ToDouble(value));
 
     [SkipLocalsInit]
     public static Vector<int> ToInt32(DoublePair value)
@@ -226,16 +274,18 @@ internal static class ProceduralWideRuntime
         return new(lanes);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static DoublePair Select(Vector<int> mask, DoublePair yes, DoublePair no)
     {
         Vector.Widen(mask, out var low, out var high);
         return new(Vector.ConditionalSelect(low, yes.Low, no.Low), Vector.ConditionalSelect(high, yes.High, no.High));
     }
-    public static Vector<float> Select(Vector<int> mask, Vector<float> yes, Vector<float> no) => Vector.ConditionalSelect(mask, yes, no);
-    public static Vector<int> Select(Vector<int> mask, Vector<int> yes, Vector<int> no) => Vector.ConditionalSelect(mask, yes, no);
-    public static Vector<uint> Select(Vector<int> mask, Vector<uint> yes, Vector<uint> no) => Vector.ConditionalSelect(Vector.AsVectorUInt32(mask), yes, no);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> Select(Vector<int> mask, Vector<float> yes, Vector<float> no) => Vector.ConditionalSelect(mask, yes, no);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> Select(Vector<int> mask, Vector<int> yes, Vector<int> no) => Vector.ConditionalSelect(mask, yes, no);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<uint> Select(Vector<int> mask, Vector<uint> yes, Vector<uint> no) => Vector.ConditionalSelect(Vector.AsVectorUInt32(mask), yes, no);
 
     // Hardware min/max do not agree uniformly on NaN and signed zero. Explicit selections retain Math/MathF semantics.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<float> Min(Vector<float> a, Vector<float> b)
     {
         var equal = Vector.Equals(a, b);
@@ -243,6 +293,7 @@ internal static class ProceduralWideRuntime
         result = Vector.ConditionalSelect(equal, Vector.BitwiseOr(a, b), result);
         return Vector.ConditionalSelect(Vector.Equals(a, a), result, a);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<float> Max(Vector<float> a, Vector<float> b)
     {
         var equal = Vector.Equals(a, b);
@@ -250,28 +301,31 @@ internal static class ProceduralWideRuntime
         result = Vector.ConditionalSelect(equal, Vector.BitwiseAnd(a, b), result);
         return Vector.ConditionalSelect(Vector.Equals(a, a), result, a);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector<double> MinDouble(Vector<double> a, Vector<double> b)
     {
         var result = Vector.ConditionalSelect(Vector.LessThan(a, b), a, b);
         result = Vector.ConditionalSelect(Vector.Equals(a, b), Vector.BitwiseOr(a, b), result);
         return Vector.ConditionalSelect(Vector.Equals(a, a), result, a);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector<double> MaxDouble(Vector<double> a, Vector<double> b)
     {
         var result = Vector.ConditionalSelect(Vector.GreaterThan(a, b), a, b);
         result = Vector.ConditionalSelect(Vector.Equals(a, b), Vector.BitwiseAnd(a, b), result);
         return Vector.ConditionalSelect(Vector.Equals(a, a), result, a);
     }
-    public static DoublePair Min(DoublePair a, DoublePair b) => new(MinDouble(a.Low, b.Low), MinDouble(a.High, b.High));
-    public static DoublePair Max(DoublePair a, DoublePair b) => new(MaxDouble(a.Low, b.Low), MaxDouble(a.High, b.High));
-    public static Vector<float> Abs(Vector<float> value) => Vector.Abs(value);
-    public static DoublePair Abs(DoublePair value) => new(Vector.Abs(value.Low), Vector.Abs(value.High));
-    public static Vector<int> Abs(Vector<int> value) => Vector.Abs(value);
-    public static Vector<uint> Abs(Vector<uint> value) => value;
-    public static Vector<float> Sqrt(Vector<float> value) => Vector.SquareRoot(value);
-    public static DoublePair Sqrt(DoublePair value) => new(Vector.SquareRoot(value.Low), Vector.SquareRoot(value.High));
-    public static Vector<float> Floor(Vector<float> value) => Vector.Floor(value);
-    public static DoublePair Floor(DoublePair value) => new(Vector.Floor(value.Low), Vector.Floor(value.High));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair Min(DoublePair a, DoublePair b) => new(MinDouble(a.Low, b.Low), MinDouble(a.High, b.High));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair Max(DoublePair a, DoublePair b) => new(MaxDouble(a.Low, b.Low), MaxDouble(a.High, b.High));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> Abs(Vector<float> value) => Vector.Abs(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair Abs(DoublePair value) => new(Vector.Abs(value.Low), Vector.Abs(value.High));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> Abs(Vector<int> value) => Vector.Abs(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<uint> Abs(Vector<uint> value) => value;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> Sqrt(Vector<float> value) => Vector.SquareRoot(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair Sqrt(DoublePair value) => new(Vector.SquareRoot(value.Low), Vector.SquareRoot(value.High));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<float> Floor(Vector<float> value) => Vector.Floor(value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static DoublePair Floor(DoublePair value) => new(Vector.Floor(value.Low), Vector.Floor(value.High));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<uint> Hash(Vector<uint> value)
     {
         value ^= value >> 16; value *= new Vector<uint>(0x7feb352d);
@@ -326,6 +380,13 @@ internal static class ProceduralWideRuntime
         ref double r = ref Unsafe.Add(ref MemoryMarshal.GetReference(inputs), (nint)(uint)(baseOffset + index));
         if (Vector<float>.Count == 8)
         {
+            if (stride == 1 && Avx.IsSupported)
+            {
+                Vector128<float> lo = Avx.ConvertToVector128Single(Vector256.LoadUnsafe(ref r));
+                Vector128<float> hi = Avx.ConvertToVector128Single(Vector256.LoadUnsafe(ref r, 4));
+                return Vector256.Create(lo, hi).AsVector();
+            }
+
             nint s = stride;
             nint s2 = s + s;
             nint s3 = s2 + s;
@@ -424,22 +485,22 @@ internal static class ProceduralWideRuntime
         return new(lanes);
     }
 
-    public static Vector<int> LessThan(Vector<float> a, Vector<float> b) => Vector.LessThan(a, b);
-    public static Vector<int> LessThan(Vector<int> a, Vector<int> b) => Vector.LessThan(a, b);
-    public static Vector<int> LessThan(Vector<uint> a, Vector<uint> b) => Vector.AsVectorInt32(Vector.LessThan(a, b));
-    public static Vector<int> LessThan(DoublePair a, DoublePair b) => Vector.Narrow(Vector.LessThan(a.Low, b.Low), Vector.LessThan(a.High, b.High));
-    public static Vector<int> LessThanOrEqual(Vector<float> a, Vector<float> b) => Vector.LessThanOrEqual(a, b);
-    public static Vector<int> LessThanOrEqual(Vector<int> a, Vector<int> b) => Vector.LessThanOrEqual(a, b);
-    public static Vector<int> LessThanOrEqual(Vector<uint> a, Vector<uint> b) => Vector.AsVectorInt32(Vector.LessThanOrEqual(a, b));
-    public static Vector<int> LessThanOrEqual(DoublePair a, DoublePair b) => Vector.Narrow(Vector.LessThanOrEqual(a.Low, b.Low), Vector.LessThanOrEqual(a.High, b.High));
-    public static Vector<int> Equal(Vector<float> a, Vector<float> b) => Vector.Equals(a, b);
-    public static Vector<int> Equal(Vector<int> a, Vector<int> b) => Vector.Equals(a, b);
-    public static Vector<int> Equal(Vector<uint> a, Vector<uint> b) => Vector.AsVectorInt32(Vector.Equals(a, b));
-    public static Vector<int> Equal(DoublePair a, DoublePair b) => Vector.Narrow(Vector.Equals(a.Low, b.Low), Vector.Equals(a.High, b.High));
-    public static Vector<int> Min(Vector<int> a, Vector<int> b) => Vector.Min(a, b);
-    public static Vector<uint> Min(Vector<uint> a, Vector<uint> b) => Vector.Min(a, b);
-    public static Vector<int> Max(Vector<int> a, Vector<int> b) => Vector.Max(a, b);
-    public static Vector<uint> Max(Vector<uint> a, Vector<uint> b) => Vector.Max(a, b);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> LessThan(Vector<float> a, Vector<float> b) => Vector.LessThan(a, b);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> LessThan(Vector<int> a, Vector<int> b) => Vector.LessThan(a, b);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> LessThan(Vector<uint> a, Vector<uint> b) => Vector.AsVectorInt32(Vector.LessThan(a, b));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> LessThan(DoublePair a, DoublePair b) => Vector.Narrow(Vector.LessThan(a.Low, b.Low), Vector.LessThan(a.High, b.High));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> LessThanOrEqual(Vector<float> a, Vector<float> b) => Vector.LessThanOrEqual(a, b);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> LessThanOrEqual(Vector<int> a, Vector<int> b) => Vector.LessThanOrEqual(a, b);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> LessThanOrEqual(Vector<uint> a, Vector<uint> b) => Vector.AsVectorInt32(Vector.LessThanOrEqual(a, b));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> LessThanOrEqual(DoublePair a, DoublePair b) => Vector.Narrow(Vector.LessThanOrEqual(a.Low, b.Low), Vector.LessThanOrEqual(a.High, b.High));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> Equal(Vector<float> a, Vector<float> b) => Vector.Equals(a, b);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> Equal(Vector<int> a, Vector<int> b) => Vector.Equals(a, b);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> Equal(Vector<uint> a, Vector<uint> b) => Vector.AsVectorInt32(Vector.Equals(a, b));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> Equal(DoublePair a, DoublePair b) => Vector.Narrow(Vector.Equals(a.Low, b.Low), Vector.Equals(a.High, b.High));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> Min(Vector<int> a, Vector<int> b) => Vector.Min(a, b);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<uint> Min(Vector<uint> a, Vector<uint> b) => Vector.Min(a, b);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<int> Max(Vector<int> a, Vector<int> b) => Vector.Max(a, b);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public static Vector<uint> Max(Vector<uint> a, Vector<uint> b) => Vector.Max(a, b);
 
     [SkipLocalsInit]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
