@@ -1043,6 +1043,11 @@ internal static class GridFill
         int firstRow,
         int rowCount)
     {
+        if (OpenSimplex2SKernel.TryRows2(core, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount))
+        {
+            return;
+        }
+
         switch (fractal.Type)
         {
             case FractalType.FBm:
@@ -1118,6 +1123,11 @@ internal static class GridFill
         int firstRow,
         int rowCount)
     {
+        if (OpenSimplex2SKernel.TryRows3(core, kernel, fractal, seed, frequency, region, octaves, destination, firstRow, rowCount))
+        {
+            return;
+        }
+
         switch (kernel.Transform3D)
         {
             case TransformType3D.DefaultOpenSimplex2:
