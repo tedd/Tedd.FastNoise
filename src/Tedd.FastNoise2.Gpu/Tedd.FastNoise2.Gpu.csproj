@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>Tedd.FastNoise2.Gpu</PackageId>
+    <Version>2.0.0</Version>
+    <Description>Pure-FP32 fast-math Vulkan compute noise, top-down GPU Tree64 sparse voxel terrain compiler, and hierarchical 64-tree GPU raytracer.</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/tedd/Tedd.FastNoise.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>noise;vulkan;gpu;compute;voxel;64-tree;raytracing;voxtree;lod;terrain</PackageTags>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Tedd.FastNoise2\Tedd.FastNoise2.csproj" />
+    <ProjectReference Include="..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj" SetConfiguration="Configuration=$(Configuration)" Condition="Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+    <PackageReference Include="Tedd.Voxtree" Version="3.3.0" Condition="!Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+    <PackageReference Include="Silk.NET.Vulkan" Version="2.23.0" />
+    <PackageReference Include="Silk.NET.Shaderc" Version="2.23.0" />
+    <PackageReference Include="Silk.NET.Shaderc.Native" Version="2.23.0" />
+    <InternalsVisibleTo Include="Tedd.FastNoise2.Gpu.Tests" />
+  </ItemGroup>
+
+</Project>

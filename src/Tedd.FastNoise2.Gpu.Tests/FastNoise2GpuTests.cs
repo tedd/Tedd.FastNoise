@@ -1,0 +1,444 @@
+using System;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Silk.NET.Vulkan;
+using Tedd.FastNoise2.Procedural;
+using Tedd.FastNoise2.Voxtree;
+using Tedd.Voxtree;
+using Buffer = Silk.NET.Vulkan.Buffer;
+
+namespace Tedd.FastNoise2.Gpu.Tests;
+
+public sealed class Gpu2FactAttribute : FactAttribute
+{
+    public Gpu2FactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("FASTNOISE_GPU_TESTS") != "1")
+            Skip = "Set FASTNOISE_GPU_TESTS=1 to execute live Vulkan FastNoise2 tests.";
+    }
+}
+
+public sealed class Gpu2TheoryAttribute : TheoryAttribute
+{
+    public Gpu2TheoryAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("FASTNOISE_GPU_TESTS") != "1")
+            Skip = "Set FASTNOISE_GPU_TESTS=1 to execute live Vulkan FastNoise2 tests.";
+    }
+}
+
+internal sealed unsafe class HeadlessVulkanFixture2 : IDisposable
+{
+    public readonly Vk Vk = Vk.GetApi();
+    public Instance Instance;
+    public PhysicalDevice PhysicalDevice;
+    public Device Device;
+    public Queue Queue;
+    public CommandPool Pool;
+    public CommandBuffer Cmd;
+    public string DeviceName = "";
+
+    public HeadlessVulkanFixture2()
+    {
+        try
+        {
+            var app = new ApplicationInfo { SType = StructureType.ApplicationInfo, ApiVersion = Vk.Version11 };
+            var instInfo = new InstanceCreateInfo { SType = StructureType.InstanceCreateInfo, PApplicationInfo = &app };
+            Check(Vk.CreateInstance(in instInfo, null, out Instance));
+
+            uint devCount = 0;
+            Check(Vk.EnumeratePhysicalDevices(Instance, ref devCount, null));
+            var devs = new PhysicalDevice[devCount];
+            fixed (PhysicalDevice* pDevs = devs) Check(Vk.EnumeratePhysicalDevices(Instance, ref devCount, pDevs));
+
+            uint queueFamily = uint.MaxValue;
+            foreach (var cand in devs)
+            {
+                uint famCount = 0;
+                Vk.GetPhysicalDeviceQueueFamilyProperties(cand, ref famCount, null);
+                var props = new QueueFamilyProperties[famCount];
+                fixed (QueueFamilyProperties* pProps = props) Vk.GetPhysicalDeviceQueueFamilyProperties(cand, ref famCount, pProps);
+                for (uint i = 0; i < famCount; i++)
+                {
+                    if ((props[i].QueueFlags & QueueFlags.ComputeBit) != 0)
+                    {
+                        PhysicalDevice = cand;
+                        queueFamily = i;
+                        break;
+                    }
+                }
+                if (queueFamily != uint.MaxValue) break;
+            }
+            if (queueFamily == uint.MaxValue)
+                throw new InvalidOperationException("No Vulkan compute queue found.");
+
+            Vk.GetPhysicalDeviceProperties(PhysicalDevice, out var devProps);
+            DeviceName = Marshal.PtrToStringUTF8((nint)devProps.DeviceName) ?? "Vulkan GPU";
+
+            // Deliberately enable ZERO optional features (no shaderFloat64!) to prove pure-FP32 planetary portability!
+            float prio = 1f;
+            var qInfo = new DeviceQueueCreateInfo
+            {
+                SType = StructureType.DeviceQueueCreateInfo,
+                QueueFamilyIndex = queueFamily,
+                QueueCount = 1,
+                PQueuePriorities = &prio
+            };
+            var emptyFeatures = new PhysicalDeviceFeatures();
+            var devInfo = new DeviceCreateInfo
+            {
+                SType = StructureType.DeviceCreateInfo,
+                QueueCreateInfoCount = 1,
+                PQueueCreateInfos = &qInfo,
+                PEnabledFeatures = &emptyFeatures
+            };
+            Check(Vk.CreateDevice(PhysicalDevice, in devInfo, null, out Device));
+            Vk.GetDeviceQueue(Device, queueFamily, 0, out Queue);
+
+            var poolInfo = new CommandPoolCreateInfo
+            {
+                SType = StructureType.CommandPoolCreateInfo,
+                Flags = CommandPoolCreateFlags.ResetCommandBufferBit,
+                QueueFamilyIndex = queueFamily
+            };
+            Check(Vk.CreateCommandPool(Device, in poolInfo, null, out Pool));
+
+            var cmdAlloc = new CommandBufferAllocateInfo
+            {
+                SType = StructureType.CommandBufferAllocateInfo,
+                CommandPool = Pool,
+                Level = CommandBufferLevel.Primary,
+                CommandBufferCount = 1
+            };
+            Check(Vk.AllocateCommandBuffers(Device, in cmdAlloc, out Cmd));
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    public HostBuffer AllocateHostBuffer(ulong sizeBytes, BufferUsageFlags usage)
+    {
+        var bInfo = new BufferCreateInfo
+        {
+            SType = StructureType.BufferCreateInfo,
+            Size = sizeBytes,
+            Usage = usage,
+            SharingMode = SharingMode.Exclusive
+        };
+        Check(Vk.CreateBuffer(Device, in bInfo, null, out var buf));
+        Vk.GetBufferMemoryRequirements(Device, buf, out var req);
+        Vk.GetPhysicalDeviceMemoryProperties(PhysicalDevice, out var memProps);
+        uint memType = uint.MaxValue;
+        var want = MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit;
+        for (uint i = 0; i < memProps.MemoryTypeCount; i++)
+        {
+            if ((req.MemoryTypeBits & (1u << (int)i)) != 0 && (memProps.MemoryTypes[(int)i].PropertyFlags & want) == want)
+            {
+                memType = i;
+                break;
+            }
+        }
+        if (memType == uint.MaxValue)
+            throw new InvalidOperationException("No host-coherent memory type found.");
+
+        var mAlloc = new MemoryAllocateInfo
+        {
+            SType = StructureType.MemoryAllocateInfo,
+            AllocationSize = req.Size,
+            MemoryTypeIndex = memType
+        };
+        Check(Vk.AllocateMemory(Device, in mAlloc, null, out var mem));
+        Check(Vk.BindBufferMemory(Device, buf, mem, 0));
+        void* mapped;
+        Check(Vk.MapMemory(Device, mem, 0, req.Size, 0, &mapped));
+        return new HostBuffer(Vk, Device, buf, mem, mapped, sizeBytes);
+    }
+
+    public void Execute(Action<CommandBuffer> record)
+    {
+        Check(Vk.ResetCommandBuffer(Cmd, 0));
+        var begin = new CommandBufferBeginInfo
+        {
+            SType = StructureType.CommandBufferBeginInfo,
+            Flags = CommandBufferUsageFlags.OneTimeSubmitBit
+        };
+        Check(Vk.BeginCommandBuffer(Cmd, in begin));
+        record(Cmd);
+        var hostBarrier = new MemoryBarrier
+        {
+            SType = StructureType.MemoryBarrier,
+            SrcAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.TransferWriteBit,
+            DstAccessMask = AccessFlags.HostReadBit
+        };
+        Vk.CmdPipelineBarrier(Cmd, PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.TransferBit,
+            PipelineStageFlags.HostBit, 0, 1, in hostBarrier, 0, null, 0, null);
+        Check(Vk.EndCommandBuffer(Cmd));
+        var cmd = Cmd;
+        var submit = new SubmitInfo { SType = StructureType.SubmitInfo, CommandBufferCount = 1, PCommandBuffers = &cmd };
+        Check(Vk.QueueSubmit(Queue, 1, in submit, default));
+        Check(Vk.QueueWaitIdle(Queue));
+    }
+
+    private static void Check(Result r)
+    {
+        if (r != Result.Success) throw new InvalidOperationException($"Vulkan test error: {r}");
+    }
+
+    public void Dispose()
+    {
+        if (Device.Handle != 0)
+        {
+            Vk.DeviceWaitIdle(Device);
+            if (Pool.Handle != 0) Vk.DestroyCommandPool(Device, Pool, null);
+            Vk.DestroyDevice(Device, null);
+        }
+        if (Instance.Handle != 0) Vk.DestroyInstance(Instance, null);
+    }
+
+    public sealed class HostBuffer : IDisposable
+    {
+        private readonly Vk _vk;
+        private readonly Device _dev;
+        public readonly Buffer Buffer;
+        public readonly DeviceMemory Memory;
+        public readonly void* Mapped;
+        public readonly ulong SizeBytes;
+
+        public HostBuffer(Vk vk, Device dev, Buffer buf, DeviceMemory mem, void* mapped, ulong size)
+        {
+            _vk = vk; _dev = dev; Buffer = buf; Memory = mem; Mapped = mapped; SizeBytes = size;
+        }
+
+        public Span<T> AsSpan<T>(int count) where T : unmanaged => new(Mapped, count);
+
+        public void Dispose()
+        {
+            if (Memory.Handle != 0)
+            {
+                _vk.UnmapMemory(_dev, Memory);
+                _vk.FreeMemory(_dev, Memory, null);
+            }
+            if (Buffer.Handle != 0) _vk.DestroyBuffer(_dev, Buffer, null);
+        }
+    }
+}
+
+public sealed unsafe class FastNoise2GpuTests
+{
+    private static CompiledGraph2 CreateTerrainAndCaveVolumeGraph()
+    {
+        var g = new ProceduralGraph2();
+        var x = g.Input(0);
+        var y = g.Input(1);
+        var z = g.Input(2);
+
+        var hills = g.Noise2D(new FastNoiseGenerator2(1337)
+        {
+            NoiseType = NoiseType2.Gradient, FractalType = FractalType2.FBm, Frequency = 0.018f, Octaves = 4
+        }, x, z);
+        var ridges = g.Noise2D(new FastNoiseGenerator2(2337)
+        {
+            NoiseType = NoiseType2.Gradient, FractalType = FractalType2.Ridged, Frequency = 0.03f, Octaves = 3
+        }, x, z);
+        var overhang = g.Noise3D(new FastNoiseGenerator2(3337)
+        {
+            NoiseType = NoiseType2.Simplex, FractalType = FractalType2.FBm, Frequency = 0.045f, Octaves = 2
+        }, x, y, z) * g.Constant(5f);
+
+        var surface = g.Constant(28f) + hills * g.Constant(14f) + ridges * g.Constant(8f) + overhang;
+
+        var caveA = g.Noise3D(new FastNoiseGenerator2(4337) { NoiseType = NoiseType2.Gradient, Frequency = 0.06f }, x, y, z);
+        var caveB = g.Noise3D(new FastNoiseGenerator2(5337) { NoiseType = NoiseType2.Gradient, Frequency = 0.06f }, x, y, z);
+        var carved = g.And(g.LessThan(y, surface - g.Constant(4f)), g.LessThan(caveA * caveA + caveB * caveB, g.Constant(0.03f)));
+
+        var solidMat = g.Select(g.GreaterThan(y, surface - g.Constant(3f)), g.Material(2), g.Material(1));
+        var mat = g.Select(g.LessThanOrEqual(y, surface),
+            g.Select(carved, g.Material(0), solidMat),
+            g.Select(g.LessThanOrEqual(y, g.Constant(18f)), g.Material(5), g.Material(0)));
+        return g.Compile(mat);
+    }
+
+    [Fact]
+    public void PureFp32FieldTreeAndRayShadersCompileToValidSpirVWithoutADevice()
+    {
+        byte[] fieldSpv = VulkanNoiseProducer2.CompileFieldShader();
+        Assert.Equal(0x07230203u, BitConverter.ToUInt32(fieldSpv));
+
+        byte[] raySpv = VulkanTree64RayTracer.CompileRayShader();
+        Assert.Equal(0x07230203u, BitConverter.ToUInt32(raySpv));
+
+        var graph = CreateTerrainAndCaveVolumeGraph();
+        string evalSrc = VulkanTree64Producer.GenerateEvalShaderSource(graph);
+        Assert.DoesNotContain("GL_ARB_gpu_shader_fp64", evalSrc, StringComparison.Ordinal);
+        Assert.DoesNotContain("precise", evalSrc, StringComparison.Ordinal);
+        byte[] treeSpv = GlslCompiler2.CompileCompute(evalSrc, "test_eval.comp");
+        Assert.Equal(0x07230203u, BitConverter.ToUInt32(treeSpv));
+    }
+
+    [Gpu2Theory]
+    [InlineData(NoiseType2.Gradient, FractalType2.FBm)]
+    [InlineData(NoiseType2.Gradient, FractalType2.Ridged)]
+    [InlineData(NoiseType2.Simplex, FractalType2.FBm)]
+    [InlineData(NoiseType2.Value, FractalType2.Billow)]
+    [InlineData(NoiseType2.Cellular, FractalType2.FBm)]
+    public void GpuPureFp32FieldsMatchCpuSimdWithinToleranceEvenAtPlanetaryCoordinates(
+        NoiseType2 noiseType, FractalType2 fractalType)
+    {
+        using var vk = new HeadlessVulkanFixture2();
+        using var producer = new VulkanNoiseProducer2(vk.Vk, vk.Device);
+
+        var gen = new FastNoiseGenerator2(7777)
+        {
+            NoiseType = noiseType,
+            FractalType = fractalType,
+            OctaveRotation = OctaveRotationMode.RotateOctaves,
+            Frequency = 0.025f,
+            Octaves = 4
+        };
+
+        var region = new WorldRegion3D(6_400_000.5, -128_000.25, 3_200_000.75, 16, 16, 16, Step: 1.25f);
+        var cpu = new float[region.SampleCount];
+        gen.Fill(cpu, region, NoiseBackend2.Simd);
+
+        using var frameBuf = vk.AllocateHostBuffer(VulkanNoiseProducer2.RequiredFrameBufferBytes,
+            BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit);
+        using var outBuf = vk.AllocateHostBuffer((ulong)region.SampleCount * sizeof(float),
+            BufferUsageFlags.StorageBufferBit);
+        using var binding = producer.Bind(frameBuf.Buffer, frameBuf.SizeBytes, outBuf.Buffer, outBuf.SizeBytes);
+
+        vk.Execute(cmd => producer.RecordNoise3D(cmd, binding, gen, in region));
+
+        var gpu = outBuf.AsSpan<float>(region.SampleCount);
+        float maxDiff = 0f;
+        for (int i = 0; i < cpu.Length; i++)
+        {
+            float d = MathF.Abs(cpu[i] - gpu[i]);
+            if (d > maxDiff) maxDiff = d;
+        }
+        Assert.True(maxDiff < 1e-4f, $"{noiseType}/{fractalType} max CPU-GPU diff was {maxDiff} (budget < 1e-4)");
+    }
+
+    [Gpu2Fact]
+    public void GpuTopDownIndirectTree64ProducerBuildsValidVoxtreeAndGpuRaytracerMatchesCpuRaycast()
+    {
+        using var vk = new HeadlessVulkanFixture2();
+        var graph = CreateTerrainAndCaveVolumeGraph();
+
+        using var treeProducer = new VulkanTree64Producer(vk.Vk, vk.Device, graph);
+        using var rayTracer = new VulkanTree64RayTracer(vk.Vk, vk.Device);
+
+        const int levels = 6; // 64x64x64 = 262,144 voxels
+        double ox = 512.0, oy = 0.0, oz = -1024.0;
+
+        ulong scratchBytes = VulkanTree64Producer.RequiredScratchBytes(levels, out _, out _);
+        ulong outBytes = VulkanTree64Producer.RequiredOutputBytes(levels);
+
+        using var frameBuf = vk.AllocateHostBuffer(treeProducer.RequiredFrameBytes,
+            BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit);
+        using var scratchBuf = vk.AllocateHostBuffer(scratchBytes,
+            BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
+        using var treeBuf = vk.AllocateHostBuffer(outBytes, BufferUsageFlags.StorageBufferBit);
+        using var prodBind = treeProducer.Bind(
+            frameBuf.Buffer, frameBuf.SizeBytes,
+            scratchBuf.Buffer, scratchBuf.SizeBytes,
+            treeBuf.Buffer, treeBuf.SizeBytes);
+
+        // 1. Generate 64^3 Tree64<ushort> top-down directly on the GPU!
+        vk.Execute(cmd => treeProducer.Record(cmd, prodBind, levels, ox, oy, oz, step: 1f, minLeafLevel: 0));
+
+        var headerWords = treeBuf.AsSpan<uint>(4);
+        int encodedByteLen = VulkanTree64Producer.ReadEncodedByteLength(headerWords);
+        Assert.True(encodedByteLen > 16 && encodedByteLen < 450_000, $"Unexpected GPU Tree64 byte size: {encodedByteLen}");
+
+        // Wrap the raw GPU memory bytes directly in Tedd.Voxtree.Tree64<ushort> with ZERO conversion!
+        var gpuTree = Tree64<ushort>.FromEncoded(treeBuf.AsSpan<byte>(encodedByteLen));
+        Assert.True(gpuTree.AsSpan().IsWellFormed());
+
+        // Compare against CPU SIMD Voxtree64Compiler:
+        var cpuTree = Voxtree64Compiler.CompileVolume(graph, levels, ox, oy, oz, step: 1f, minLeafLevel: 0);
+        int matchCount = 0;
+        int totalChecked = 0;
+        for (int x = 0; x < 64; x += 2)
+            for (int y = 0; y < 64; y += 2)
+                for (int z = 0; z < 64; z += 2)
+                {
+                    totalChecked++;
+                    if (cpuTree.Get(x, y, z) == gpuTree.Get(x, y, z))
+                        matchCount++;
+                }
+        // >99.9% voxel agreement (only sub-1e-5 boundary voxels could ever differ under GPU fast-math)
+        double agreement = (double)matchCount / totalChecked;
+        Assert.True(agreement > 0.999, $"Expected >99.9% CPU/GPU voxel match, got {agreement:P4}");
+
+        // 2. Trace 1,024 rays directly on the GPU against the GPU-generated Tree64<ushort> buffer!
+        const int rayCount = 1024;
+        using var rayBuf = vk.AllocateHostBuffer((ulong)(rayCount * sizeof(GpuRayQuery)), BufferUsageFlags.StorageBufferBit);
+        using var hitBuf = vk.AllocateHostBuffer((ulong)(rayCount * sizeof(GpuRayHitResult)), BufferUsageFlags.StorageBufferBit);
+        using var rayBind = rayTracer.Bind(
+            treeBuf.Buffer, (ulong)encodedByteLen,
+            rayBuf.Buffer, rayBuf.SizeBytes,
+            hitBuf.Buffer, hitBuf.SizeBytes);
+
+        var rays = rayBuf.AsSpan<GpuRayQuery>(rayCount);
+        var rng = new Random(2026);
+        for (int i = 0; i < rayCount; i++)
+        {
+            Vector3 origin = new(
+                (float)(rng.NextDouble() * 80.0 - 8.0),
+                (float)(38.0 + rng.NextDouble() * 32.0),
+                (float)(rng.NextDouble() * 80.0 - 8.0));
+            Vector3 target = new(
+                (float)(rng.NextDouble() * 56.0 + 4.0),
+                (float)(rng.NextDouble() * 24.0 + 4.0),
+                (float)(rng.NextDouble() * 56.0 + 4.0));
+            rays[i] = new GpuRayQuery
+            {
+                Origin = origin,
+                MaxDistance = 200f,
+                Direction = Vector3.Normalize(target - origin)
+            };
+        }
+
+        vk.Execute(cmd => rayTracer.RecordRays(cmd, rayBind, rayCount));
+
+        var gpuHits = hitBuf.AsSpan<GpuRayHitResult>(rayCount);
+        int rayAgreements = 0;
+        int validHits = 0;
+        for (int i = 0; i < rayCount; i++)
+        {
+            bool cpuHitOk = gpuTree.Raycast(rays[i].Origin, rays[i].Direction, rays[i].MaxDistance, out var cpuHit);
+            var gHit = gpuHits[i];
+            if (cpuHitOk == gHit.Hit)
+            {
+                if (!cpuHitOk)
+                {
+                    rayAgreements++;
+                }
+                else
+                {
+                    validHits++;
+                    if (cpuHit.Value == gHit.Material && MathF.Abs(cpuHit.Distance - gHit.Distance) < 1e-3f)
+                        rayAgreements++;
+                }
+            }
+        }
+        Assert.True(validHits > 500, $"Expected >500 terrain ray hits, got {validHits}");
+        Assert.True(rayAgreements >= rayCount - 2, $"Expected GPU raytracer to match CPU Tree64.Raycast, matched {rayAgreements}/{rayCount}");
+
+        // 3. Verify empty sky chunk collapses to 16-byte Empty packet on GPU!
+        vk.Execute(cmd => treeProducer.Record(cmd, prodBind, levels, ox, 500.0, oz, step: 1f, minLeafLevel: 0));
+        Assert.Equal(16, VulkanTree64Producer.ReadEncodedByteLength(treeBuf.AsSpan<uint>(4)));
+        var skyTree = Tree64<ushort>.FromEncoded(treeBuf.AsSpan<byte>(16));
+        Assert.Equal(Tree64StorageKind.Empty, skyTree.AsSpan().StorageKind);
+
+        // 4. Verify distant coarse LOD (minLeafLevel = 2 -> 4^3 blocks) builds valid compact Tree64 on GPU!
+        vk.Execute(cmd => treeProducer.Record(cmd, prodBind, levels, ox, oy, oz, step: 1f, minLeafLevel: 2));
+        int coarseLen = VulkanTree64Producer.ReadEncodedByteLength(treeBuf.AsSpan<uint>(4));
+        Assert.True(coarseLen < encodedByteLen / 4);
+        var gpuCoarseTree = Tree64<ushort>.FromEncoded(treeBuf.AsSpan<byte>(coarseLen));
+        Assert.True(gpuCoarseTree.AsSpan().IsWellFormed());
+    }
+}

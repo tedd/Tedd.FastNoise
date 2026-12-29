@@ -8,4 +8,8 @@
   <Project Path="Tedd.FastNoise.Gpu/Tedd.FastNoise.Gpu.csproj" />
   <Project Path="Tedd.FastNoise.Gpu.Tests/Tedd.FastNoise.Gpu.Tests.csproj" />
   <Project Path="Tedd.FastNoise/Tedd.FastNoise.csproj" />
+  <Project Path="Tedd.FastNoise2/Tedd.FastNoise2.csproj" />
+  <Project Path="Tedd.FastNoise2.Tests/Tedd.FastNoise2.Tests.csproj" />
+  <Project Path="Tedd.FastNoise2.Gpu/Tedd.FastNoise2.Gpu.csproj" />
+  <Project Path="Tedd.FastNoise2.Gpu.Tests/Tedd.FastNoise2.Gpu.Tests.csproj" />
 </Solution>

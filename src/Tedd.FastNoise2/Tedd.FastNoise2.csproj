@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableNet11)' == 'true'">$(TargetFrameworks);net11.0</TargetFrameworks>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+
+    <PackageId>Tedd.FastNoise2</PackageId>
+    <Version>2.0.0</Version>
+    <Description>Ultra-fast FMA/SIMD procedural noise, analytical derivative &amp; Lipschitz bounds, compiled terrain DAGs, and zero-dense-buffer top-down Tedd.Voxtree Tree64 compilation for real-time raytraced voxel worlds.</Description>
+    <PackageTags>noise;perlin;simplex;cellular;voxel;octree;64-tree;raytracing;terrain;simd;avx2;fma;lod;voxtree</PackageTags>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/tedd/Tedd.FastNoise.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj" SetConfiguration="Configuration=$(Configuration)" Condition="Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+    <PackageReference Include="Tedd.Voxtree" Version="3.3.0" Condition="!Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tedd.FastNoise2.Tests" />
+    <InternalsVisibleTo Include="Tedd.FastNoise2.Gpu" />
+    <InternalsVisibleTo Include="Tedd.FastNoise2.Gpu.Tests" />
+    <InternalsVisibleTo Include="Tedd.FastNoise.Benchmark" />
+  </ItemGroup>
+
+</Project>
