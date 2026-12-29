@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Tedd.FastNoise2.Procedural;
 
@@ -49,7 +50,64 @@ public enum GraphOp2 : byte
     /// <summary>2D noise evaluated on coordinate expressions <c>(A, B)</c>.</summary>
     Noise2D = 20,
     /// <summary>3D noise evaluated on coordinate expressions <c>(A, B, C)</c>.</summary>
-    Noise3D = 21
+    Noise3D = 21,
+    /// <summary>Fused multiply-add <c>fma(A, B, C) = A * B + C</c>.</summary>
+    MultiplyAdd = 22
+}
+
+/// <summary>
+/// Compile-time folded affine coordinate transform <c>u = A * [X, Y, Z]^T + T</c> attached to a <see cref="GraphOp2.Noise2D"/>
+/// or <see cref="GraphOp2.Noise3D"/> node. Composed in <see cref="double"/> precision directly into each octave's lattice matrix
+/// so scaled, rotated, sheared, or offset coordinate chains execute with zero extra runtime arithmetic and full planetary precision.
+/// </summary>
+public readonly record struct GraphAffineTransform(
+    bool Is3D,
+    double A00, double A01, double A02, double T0,
+    double A10, double A11, double A12, double T1,
+    double A20, double A21, double A22, double T2)
+{
+    /// <summary>Bitmask of spatial axes referenced: bit0=X, bit1=Y, bit2=Z.</summary>
+    public byte AxisMask
+    {
+        get
+        {
+            byte m = 0;
+            if (A00 != 0.0 || A10 != 0.0 || (Is3D && A20 != 0.0)) m |= 1;
+            if (A01 != 0.0 || A11 != 0.0 || (Is3D && A21 != 0.0)) m |= 2;
+            if (A02 != 0.0 || A12 != 0.0 || (Is3D && A22 != 0.0)) m |= 4;
+            return m;
+        }
+    }
+
+    /// <summary>Highest spatial input channel index (<c>0..2</c>) referenced by this transform, or <c>-1</c> if constant.</summary>
+    public int MaxInputIndex
+    {
+        get
+        {
+            byte m = AxisMask;
+            if ((m & 4) != 0) return 2;
+            if ((m & 2) != 0) return 1;
+            if ((m & 1) != 0) return 0;
+            return -1;
+        }
+    }
+
+    internal static GraphAffineTransform Create2D(
+        double a00, double a01, double a02, double t0,
+        double a10, double a11, double a12, double t1) =>
+        new(false, Normalize(a00), Normalize(a01), Normalize(a02), Normalize(t0),
+            Normalize(a10), Normalize(a11), Normalize(a12), Normalize(t1),
+            0.0, 0.0, 0.0, 0.0);
+
+    internal static GraphAffineTransform Create3D(
+        double a00, double a01, double a02, double t0,
+        double a10, double a11, double a12, double t1,
+        double a20, double a21, double a22, double t2) =>
+        new(true, Normalize(a00), Normalize(a01), Normalize(a02), Normalize(t0),
+            Normalize(a10), Normalize(a11), Normalize(a12), Normalize(t1),
+            Normalize(a20), Normalize(a21), Normalize(a22), Normalize(t2));
+
+    private static double Normalize(double v) => v == 0.0 ? 0.0 : v;
 }
 
 /// <summary>Immutable snapshot of a noise generator embedded inside a <see cref="CompiledGraph2"/> node.</summary>
@@ -64,7 +122,9 @@ public readonly record struct GraphNoiseSpec2(
     float Gain,
     float FractalBounding,
     float LastOctaveFade,
-    float ErosionStrength)
+    float ErosionStrength,
+    float AmplitudeScale = 1f,
+    GraphAffineTransform? AffineTransform = null)
 {
     internal static GraphNoiseSpec2 Capture(FastNoiseGenerator2 gen, float step)
     {
@@ -193,8 +253,107 @@ public sealed class ProceduralGraph2
     public GraphValue2 Max(GraphValue2 a, GraphValue2 b) => Binary(GraphOp2.Max, a, b);
     /// <summary>Clamps <paramref name="x"/> to <c>[min, max]</c>.</summary>
     public GraphValue2 Clamp(GraphValue2 x, float min, float max) => Min(Constant(max), Max(Constant(min), x));
-    /// <summary>Linear interpolation <c>a + t * (b - a)</c>.</summary>
-    public GraphValue2 Lerp(GraphValue2 a, GraphValue2 b, GraphValue2 t) => a + t * (b - a);
+    /// <summary>Linear interpolation <c>a + t * (b - a)</c> (folds constant weights for octave amplitude folding).</summary>
+    public GraphValue2 Lerp(GraphValue2 a, GraphValue2 b, GraphValue2 t)
+    {
+        ValidateOwner(a); ValidateOwner(b); ValidateOwner(t);
+        var tn = _nodes[t.NodeId];
+        if (tn.Op == GraphOp2.Constant)
+        {
+            float c = tn.Constant;
+            if (c == 0f) return a;
+            if (c == 1f) return b;
+            return a * Constant(1f - c) + b * Constant(c);
+        }
+        return a + t * (b - a);
+    }
+
+    /// <summary>Fused multiply-add <c>fma(a, b, c) = a * b + c</c>.</summary>
+    public GraphValue2 MultiplyAdd(GraphValue2 a, GraphValue2 b, GraphValue2 c)
+    {
+        ValidateOwner(a); ValidateOwner(b); ValidateOwner(c);
+        var na = _nodes[a.NodeId]; var nb = _nodes[b.NodeId]; var nc = _nodes[c.NodeId];
+        if (na.Op == GraphOp2.Constant && nb.Op == GraphOp2.Constant && nc.Op == GraphOp2.Constant)
+        {
+            float folded = MathF.FusedMultiplyAdd(na.Constant, nb.Constant, nc.Constant);
+            if (float.IsFinite(folded)) return Constant(folded);
+        }
+        int idA = a.NodeId, idB = b.NodeId;
+        if (idA > idB) (idA, idB) = (idB, idA);
+        return AddOrReuse(GraphOp2.MultiplyAdd, idA, idB, c.NodeId, 0f, -1, null);
+    }
+
+    /// <summary>Scales 2D coordinates <c>(x * sx, y * sy)</c> (folded into downstream noise octave matrices at compile time).</summary>
+    public (GraphValue2 X, GraphValue2 Y) Scale2D(GraphValue2 x, GraphValue2 y, float sx, float sy) =>
+        (x * Constant(sx), y * Constant(sy));
+
+    /// <summary>Translates 2D coordinates <c>(x + tx, y + ty)</c> (folded into downstream noise origin decomposition at compile time).</summary>
+    public (GraphValue2 X, GraphValue2 Y) Translate2D(GraphValue2 x, GraphValue2 y, float tx, float ty) =>
+        (x + Constant(tx), y + Constant(ty));
+
+    /// <summary>Rotates 2D coordinates counterclockwise by <paramref name="angleRadians"/> (folded into downstream noise octave matrices).</summary>
+    public (GraphValue2 X, GraphValue2 Y) Rotate2D(GraphValue2 x, GraphValue2 y, float angleRadians)
+    {
+        (float s, float c) = MathF.SinCos(angleRadians);
+        return Transform2D(x, y, c, -s, 0f, s, c, 0f);
+    }
+
+    /// <summary>Applies an arbitrary 2D affine transform <c>(m00*x + m01*y + tx, m10*x + m11*y + ty)</c> (folded into downstream noise matrices).</summary>
+    public (GraphValue2 X, GraphValue2 Y) Transform2D(
+        GraphValue2 x, GraphValue2 y,
+        float m00, float m01, float tx,
+        float m10, float m11, float ty) =>
+        (x * Constant(m00) + y * Constant(m01) + Constant(tx),
+         x * Constant(m10) + y * Constant(m11) + Constant(ty));
+
+    /// <summary>Scales 3D coordinates <c>(x * sx, y * sy, z * sz)</c> (folded into downstream noise octave matrices at compile time).</summary>
+    public (GraphValue2 X, GraphValue2 Y, GraphValue2 Z) Scale3D(GraphValue2 x, GraphValue2 y, GraphValue2 z, float sx, float sy, float sz) =>
+        (x * Constant(sx), y * Constant(sy), z * Constant(sz));
+
+    /// <summary>Translates 3D coordinates <c>(x + tx, y + ty, z + tz)</c> (folded into downstream noise origin decomposition at compile time).</summary>
+    public (GraphValue2 X, GraphValue2 Y, GraphValue2 Z) Translate3D(GraphValue2 x, GraphValue2 y, GraphValue2 z, float tx, float ty, float tz) =>
+        (x + Constant(tx), y + Constant(ty), z + Constant(tz));
+
+    /// <summary>Rotates 3D coordinates around the X axis by <paramref name="angleRadians"/> (folded into downstream noise matrices).</summary>
+    public (GraphValue2 X, GraphValue2 Y, GraphValue2 Z) RotateX(GraphValue2 x, GraphValue2 y, GraphValue2 z, float angleRadians)
+    {
+        (float s, float c) = MathF.SinCos(angleRadians);
+        return Transform3D(x, y, z, 1f, 0f, 0f, 0f, 0f, c, -s, 0f, 0f, s, c, 0f);
+    }
+
+    /// <summary>Rotates 3D coordinates around the Y axis by <paramref name="angleRadians"/> (folded into downstream noise matrices).</summary>
+    public (GraphValue2 X, GraphValue2 Y, GraphValue2 Z) RotateY(GraphValue2 x, GraphValue2 y, GraphValue2 z, float angleRadians)
+    {
+        (float s, float c) = MathF.SinCos(angleRadians);
+        return Transform3D(x, y, z, c, 0f, s, 0f, 0f, 1f, 0f, 0f, -s, 0f, c, 0f);
+    }
+
+    /// <summary>Rotates 3D coordinates around the Z axis by <paramref name="angleRadians"/> (folded into downstream noise matrices).</summary>
+    public (GraphValue2 X, GraphValue2 Y, GraphValue2 Z) RotateZ(GraphValue2 x, GraphValue2 y, GraphValue2 z, float angleRadians)
+    {
+        (float s, float c) = MathF.SinCos(angleRadians);
+        return Transform3D(x, y, z, c, -s, 0f, 0f, s, c, 0f, 0f, 0f, 0f, 1f, 0f);
+    }
+
+    /// <summary>
+    /// Applies a <see cref="Matrix4x4"/> affine transform matching <see cref="Vector3.Transform(Vector3, Matrix4x4)"/>
+    /// (<c>[x, y, z, 1] * matrix</c>, folded into downstream noise octave matrices at compile time).
+    /// </summary>
+    public (GraphValue2 X, GraphValue2 Y, GraphValue2 Z) Transform3D(GraphValue2 x, GraphValue2 y, GraphValue2 z, in Matrix4x4 matrix) =>
+        Transform3D(x, y, z,
+            matrix.M11, matrix.M21, matrix.M31, matrix.M41,
+            matrix.M12, matrix.M22, matrix.M32, matrix.M42,
+            matrix.M13, matrix.M23, matrix.M33, matrix.M43);
+
+    /// <summary>Applies an explicit 3x4 affine matrix <c>A * [x, y, z]^T + t</c> (folded into downstream noise octave matrices).</summary>
+    public (GraphValue2 X, GraphValue2 Y, GraphValue2 Z) Transform3D(
+        GraphValue2 x, GraphValue2 y, GraphValue2 z,
+        float m00, float m01, float m02, float tx,
+        float m10, float m11, float m12, float ty,
+        float m20, float m21, float m22, float tz) =>
+        (x * Constant(m00) + y * Constant(m01) + z * Constant(m02) + Constant(tx),
+         x * Constant(m10) + y * Constant(m11) + z * Constant(m12) + Constant(ty),
+         x * Constant(m20) + y * Constant(m21) + z * Constant(m22) + Constant(tz));
 
     /// <summary>Cubic Hermite smoothstep between <paramref name="edge0"/> and <paramref name="edge1"/>.</summary>
     public GraphValue2 SmoothStep(float edge0, float edge1, GraphValue2 x)
@@ -251,63 +410,23 @@ public sealed class ProceduralGraph2
         return AddOrReuse(GraphOp2.Noise3D, x.NodeId, y.NodeId, z.NodeId, 0f, -1, spec);
     }
 
-    /// <summary>Compiles the reachable subgraph for the requested outputs into an immutable <see cref="CompiledGraph2"/>.</summary>
+    /// <summary>
+    /// Optimizes and compiles the reachable subgraph for the requested outputs into an immutable <see cref="CompiledGraph2"/>
+    /// with folded affine coordinate matrices, folded noise amplitudes, fused FMA operations, and specialized CPU SIMD kernels.
+    /// </summary>
     public CompiledGraph2 Compile(params ReadOnlySpan<GraphValue2> outputs)
     {
         if (outputs.IsEmpty)
             throw new ArgumentException("At least one graph output is required.", nameof(outputs));
-        foreach (var o in outputs)
-            ValidateOwner(o);
-
-        // Estimate subtree evaluation cost so commutative And/Or visit cheap guard conditions before expensive 3D noise branches.
-        var cost = new int[_nodes.Count];
-        for (int i = 0; i < _nodes.Count; i++)
-        {
-            var n = _nodes[i];
-            int self = n.Op switch
-            {
-                GraphOp2.Noise3D => 100 * Math.Max(1, n.Noise!.Value.ActiveOctaves),
-                GraphOp2.Noise2D => 40 * Math.Max(1, n.Noise!.Value.ActiveOctaves),
-                _ => 1
-            };
-            cost[i] = self
-                + (n.A >= 0 ? cost[n.A] : 0)
-                + (n.B >= 0 ? cost[n.B] : 0)
-                + (n.C >= 0 ? cost[n.C] : 0);
-        }
-
-        // Mark reachable nodes via DFS and emit compact topological order.
-        var remap = new int[_nodes.Count];
-        Array.Fill(remap, -1);
-        var compiled = new List<GraphNode2>(_nodes.Count);
-
-        int Visit(int oldId)
-        {
-            if (remap[oldId] >= 0)
-                return remap[oldId];
-            var n = _nodes[oldId];
-            int aOrig = n.A, bOrig = n.B;
-            if (n.Op is GraphOp2.And or GraphOp2.Or && aOrig >= 0 && bOrig >= 0 && cost[aOrig] > cost[bOrig])
-                (aOrig, bOrig) = (bOrig, aOrig);
-            int na = aOrig >= 0 ? Visit(aOrig) : -1;
-            int nb = bOrig >= 0 ? Visit(bOrig) : -1;
-            int nc = n.C >= 0 ? Visit(n.C) : -1;
-            int newId = compiled.Count;
-            compiled.Add(new GraphNode2(newId, n.Op, na, nb, nc, n.Constant, n.InputIndex, n.Noise));
-            remap[oldId] = newId;
-            return newId;
-        }
-
-        var outIds = new int[outputs.Length];
+        var rawOutIds = new int[outputs.Length];
         for (int i = 0; i < outputs.Length; i++)
-            outIds[i] = Visit(outputs[i].NodeId);
+        {
+            ValidateOwner(outputs[i]);
+            rawOutIds[i] = outputs[i].NodeId;
+        }
 
-        int maxIn = -1;
-        foreach (var n in compiled)
-            if (n.Op == GraphOp2.Input && n.InputIndex > maxIn)
-                maxIn = n.InputIndex;
-
-        return new CompiledGraph2(compiled.ToArray(), outIds, maxIn + 1);
+        var (optNodes, optOuts, inputCount) = GraphOptimizer2.Optimize(_nodes, rawOutIds);
+        return new CompiledGraph2(optNodes, optOuts, inputCount);
     }
 
     internal GraphValue2 Unary(GraphOp2 op, GraphValue2 a)

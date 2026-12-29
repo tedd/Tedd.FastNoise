@@ -25,6 +25,9 @@ public readonly struct GpuSceneChunkEntry
     /// <summary>Flag in <see cref="BoundsMinPacked"/> bit 24 indicating full-chunk unbounded AABB (used for <c>levels &gt; 8</c>).</summary>
     public const uint UnboundedSubAabbFlag = 0x0100_0000u;
 
+    /// <summary>Flag in <see cref="BoundsMinPacked"/> bit 25 indicating a Binary Format v2 <c>Tree64&lt;ushort&gt;</c> packet.</summary>
+    public const uint FormatV2Flag = 0x0200_0000u;
+
     /// <summary>
     /// Word offset into the shared <c>Tree64</c> arena, <see cref="EmptySentinel"/> for an empty chunk,
     /// or <c><see cref="UniformFlag"/> | material</c> for a uniform solid chunk.
@@ -87,7 +90,7 @@ public readonly struct GpuSceneChunkEntry
         new(UniformFlag | material, ((uint)levels & 0xFu) << 28, FullBoundsMin(levels), FullBoundsMax(levels));
 
     /// <summary>
-    /// Builds a directory entry from a chunk's 4-word <c>Tree64&lt;ushort&gt;</c> header and its word offset inside the arena
+    /// Builds a directory entry from a chunk's <c>Tree64&lt;ushort&gt;</c> header words (Format v1 or v2) and its word offset inside the arena
     /// (uses full-chunk bounds; prefer <see cref="FromEncodedPacket"/> to compute exact 1-voxel-tight occupied sub-AABB bounds).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -96,21 +99,28 @@ public readonly struct GpuSceneChunkEntry
         if (headerWords.Length < 4)
             throw new ArgumentException("At least 4 header words are required.", nameof(headerWords));
         uint w0 = headerWords[0];
-        uint levels = (w0 >> 16) & 0xFFu;
+        bool isV2 = ((w0 >> 8) & 0x0Fu) == 2u;
+        int levels = (int)((w0 >> 16) & 0xFFu);
         uint kind = w0 >> 24;
         if (kind == (uint)Tree64StorageKind.Empty || headerWords[2] == 0u)
             return Empty;
         if (kind == (uint)Tree64StorageKind.Uniform)
         {
-            ushort mat = uniformValue != 0 ? uniformValue : (headerWords.Length >= 5 ? (ushort)(headerWords[4] & 0xFFFFu) : (ushort)0);
-            return mat == 0 ? Empty : Uniform(mat, (int)levels);
+            int valWord = (int)(headerWords[3] >> 2);
+            ushort mat = uniformValue != 0 ? uniformValue : (headerWords.Length > valWord ? (ushort)(headerWords[valWord] & 0xFFFFu) : (ushort)0);
+            return mat == 0 ? Empty : Uniform(mat, levels);
         }
         uint valuesWordBase = arenaWordOffset + (headerWords[3] >> 2);
-        return new GpuSceneChunkEntry(arenaWordOffset, (valuesWordBase & 0x0FFF_FFFFu) | ((levels & 0xFu) << 28));
+        uint meta = (valuesWordBase & 0x0FFF_FFFFu) | (((uint)levels & 0xFu) << 28);
+        uint minPacked = FullBoundsMin(levels) | (isV2 ? FormatV2Flag : 0u);
+        uint maxPacked = FullBoundsMax(levels);
+        if (isV2 && levels == 6)
+            maxPacked |= (headerWords[1] & 0xFFu) << 24;
+        return new GpuSceneChunkEntry(arenaWordOffset, meta, minPacked, maxPacked);
     }
 
     /// <summary>
-    /// Builds a directory entry from a full encoded <c>Tree64&lt;ushort&gt;</c> word packet, computing the exact
+    /// Builds a directory entry from a full encoded <c>Tree64&lt;ushort&gt;</c> word packet (Format v1 or v2), computing the exact
     /// 1-voxel-tight occupied chunk-local sub-AABB via branch-and-bound tree scanning so GPU rays skip empty regions
     /// of partially occupied chunks with zero VRAM arena reads.
     /// </summary>
@@ -119,31 +129,127 @@ public readonly struct GpuSceneChunkEntry
         if (encodedWords.Length < 4)
             throw new ArgumentException("At least 4 header words are required.", nameof(encodedWords));
         uint w0 = encodedWords[0];
+        bool isV2 = ((w0 >> 8) & 0x0Fu) == 2u;
         int levels = (int)((w0 >> 16) & 0xFFu);
         uint kind = w0 >> 24;
         if (kind == (uint)Tree64StorageKind.Empty || encodedWords[2] == 0u)
             return Empty;
         if (kind == (uint)Tree64StorageKind.Uniform)
         {
-            ushort mat = encodedWords.Length >= 5 ? (ushort)(encodedWords[4] & 0xFFFFu) : (ushort)0;
+            int valWord = (int)(encodedWords[3] >> 2);
+            ushort mat = encodedWords.Length > valWord ? (ushort)(encodedWords[valWord] & 0xFFFFu) : (ushort)0;
             return mat == 0 ? Empty : Uniform(mat, levels);
         }
 
         uint valuesWordBase = arenaWordOffset + (encodedWords[3] >> 2);
         uint meta = (valuesWordBase & 0x0FFF_FFFFu) | (((uint)levels & 0xFu) << 28);
-        if (levels is < 1 or > 8 || encodedWords[1] == 0u)
+        uint v2Flag = isV2 ? FormatV2Flag : 0u;
+        uint v2IntPack = (isV2 && levels == 6) ? ((encodedWords[1] & 0xFFu) << 24) : 0u;
+
+        if (levels is < 1 or > 8)
+            return new GpuSceneChunkEntry(arenaWordOffset, meta, FullBoundsMin(levels) | v2Flag, FullBoundsMax(levels) | v2IntPack);
+
+        if (!isV2 && encodedWords[1] == 0u)
             return new GpuSceneChunkEntry(arenaWordOffset, meta, FullBoundsMin(levels), FullBoundsMax(levels));
+        if (isV2 && (encodedWords.Length < 8 || (encodedWords[1] == 0u && encodedWords[4] == 0u)))
+            return new GpuSceneChunkEntry(arenaWordOffset, meta, FullBoundsMin(levels) | v2Flag, FullBoundsMax(levels) | v2IntPack);
 
         int minX = int.MaxValue, minY = int.MaxValue, minZ = int.MaxValue;
         int maxX = int.MinValue, maxY = int.MinValue, maxZ = int.MinValue;
         int rootShift = levels <= 1 ? 0 : ((levels - 1) & ~1);
-        ScanOccupiedBounds(encodedWords, 0u, rootShift, 0, 0, 0, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+        if (isV2)
+        {
+            uint leafWordOff = encodedWords[5] >> 2;
+            ScanOccupiedBoundsV2(encodedWords, leafWordOff, 0u, rootShift, 0, 0, 0,
+                ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+        }
+        else
+        {
+            ScanOccupiedBounds(encodedWords, 0u, rootShift, 0, 0, 0,
+                ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+        }
         if (minX > maxX)
             return Empty;
 
-        uint minPacked = (uint)minX | ((uint)minY << 8) | ((uint)minZ << 16);
-        uint maxPacked = (uint)maxX | ((uint)maxY << 8) | ((uint)maxZ << 16);
+        uint minPacked = ((uint)minX | ((uint)minY << 8) | ((uint)minZ << 16)) | v2Flag;
+        uint maxPacked = ((uint)maxX | ((uint)maxY << 8) | ((uint)maxZ << 16)) | v2IntPack;
         return new GpuSceneChunkEntry(arenaWordOffset, meta, minPacked, maxPacked);
+    }
+
+    private static void ScanOccupiedBoundsV2(
+        ReadOnlySpan<uint> words,
+        uint leafWordOff,
+        uint nodeIdx,
+        int shift,
+        int bx, int by, int bz,
+        ref int minX, ref int minY, ref int minZ,
+        ref int maxX, ref int maxY, ref int maxZ)
+    {
+        if (shift == 0)
+        {
+            int lb = (int)(leafWordOff + (nodeIdx << 2));
+            ulong leafMask0 = words[lb] | ((ulong)words[lb + 1] << 32);
+            while (leafMask0 != 0UL)
+            {
+                int bit = BitOperations.TrailingZeroCount(leafMask0);
+                leafMask0 &= leafMask0 - 1UL;
+                int lx = bx + ((bit >> 4) & 3);
+                int ly = by + ((bit >> 2) & 3);
+                int lz = bz + (bit & 3);
+                if (lx < minX) minX = lx;
+                if (lx > maxX) maxX = lx;
+                if (ly < minY) minY = ly;
+                if (ly > maxY) maxY = ly;
+                if (lz < minZ) minZ = lz;
+                if (lz > maxZ) maxZ = lz;
+            }
+            return;
+        }
+
+        int nb = 8 + (int)(nodeIdx << 3);
+        ulong childMask = words[nb] | ((ulong)words[nb + 1] << 32);
+        ulong leafMask = words[nb + 2] | ((ulong)words[nb + 3] << 32);
+        int bSize = 1 << shift;
+        int bSpan = bSize - 1;
+
+        ulong lm = leafMask;
+        while (lm != 0UL)
+        {
+            int bit = BitOperations.TrailingZeroCount(lm);
+            lm &= lm - 1UL;
+            int lx = bx + (((bit >> 4) & 3) << shift);
+            int ly = by + (((bit >> 2) & 3) << shift);
+            int lz = bz + ((bit & 3) << shift);
+            if (lx < minX) minX = lx;
+            if (lx + bSpan > maxX) maxX = lx + bSpan;
+            if (ly < minY) minY = ly;
+            if (ly + bSpan > maxY) maxY = ly + bSpan;
+            if (lz < minZ) minZ = lz;
+            if (lz + bSpan > maxZ) maxZ = lz + bSpan;
+        }
+
+        if (childMask != 0UL)
+        {
+            uint firstChild = words[nb + 4];
+            uint childOrd = 0u;
+            ulong cm = childMask;
+            while (cm != 0UL)
+            {
+                int bit = BitOperations.TrailingZeroCount(cm);
+                cm &= cm - 1UL;
+                int cx = bx + (((bit >> 4) & 3) << shift);
+                int cy = by + (((bit >> 2) & 3) << shift);
+                int cz = bz + ((bit & 3) << shift);
+                if (cx < minX || cx + bSpan > maxX ||
+                    cy < minY || cy + bSpan > maxY ||
+                    cz < minZ || cz + bSpan > maxZ)
+                {
+                    ScanOccupiedBoundsV2(words, leafWordOff, firstChild + childOrd, shift - 2, cx, cy, cz,
+                        ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+                }
+                childOrd++;
+            }
+        }
     }
 
     private static void ScanOccupiedBounds(
@@ -397,15 +503,15 @@ uint popcntPrefix64(uint lo, uint hi, uint bit) {
     return uint(bitCount(lo & loMask) + bitCount(hi & hiMask));
 }
 
-// Zero-local-memory, register-resident 3-level nested 4x4x4 DDA specialized for levels == 6 (64^3 chunks).
-// Loads root (24B) once per chunk, mid (24B) once per 16^3 block, and only leaf bitmasks+firstVal (12B) once per 4^3 brick.
+// Zero-local-memory, register-resident 3-level nested 4x4x4 DDA specialized for levels == 6 (64^3 chunks, Format v1 & v2).
+// In Format v2: 32B aligned internal nodes (<< 3u) and 16B aligned leaf nodes (<< 2u), zero extra VRAM header reads.
 bool traceChunkTree64Fast64(
-    uint treeWordBase, uint valWordBase,
+    uint treeWordBase, uint valWordBase, bool isV2, uint leafWordBase,
     vec3 localOrigin, vec3 dir, vec3 inv, vec3 absInv, ivec3 stepDir, ivec3 posStep, bvec3 move,
     float tStart, float tLeave, ivec3 entryNorm,
     out float outDist, out uint outMat, out uint outLod, out ivec3 outCell, out ivec3 outNorm)
 {
-    uint rNb = treeWordBase + 4u;
+    uint rNb = treeWordBase + (isV2 ? 8u : 4u);
     uint rCLo = arena.words[rNb + 0u];
     uint rCHi = arena.words[rNb + 1u];
     uint rLLo = arena.words[rNb + 2u];
@@ -460,7 +566,7 @@ bool traceChunkTree64Fast64(
         if ((rChildW & bit0) != 0u) {
             float tLeave1 = min(tLeave, tNext0);
             uint mNode = rFirstChild + popcntPrefix64(rCLo, rCHi, b0);
-            uint mNb = treeWordBase + 4u + mNode * 6u;
+            uint mNb = isV2 ? (treeWordBase + 8u + (mNode << 3u)) : (treeWordBase + 4u + mNode * 6u);
             uint mCLo = arena.words[mNb + 0u];
             uint mCHi = arena.words[mNb + 1u];
             uint mLLo = arena.words[mNb + 2u];
@@ -510,11 +616,19 @@ bool traceChunkTree64Fast64(
                     if ((mChildW & bit1) != 0u) {
                         float tLeave2 = min(tLeave1, tNext1);
                         uint lNode = mFirstChild + popcntPrefix64(mCLo, mCHi, b1);
-                        uint lNb = treeWordBase + 4u + lNode * 6u;
-                        uint lLLo = arena.words[lNb + 2u];
-                        uint lLHi = arena.words[lNb + 3u];
+                        uint lLLo, lLHi, lFirstVal;
+                        if (isV2) {
+                            uint lNb = leafWordBase + (lNode << 2u);
+                            lLLo = arena.words[lNb + 0u];
+                            lLHi = arena.words[lNb + 1u];
+                            lFirstVal = arena.words[lNb + 2u];
+                        } else {
+                            uint lNb = treeWordBase + 4u + lNode * 6u;
+                            lLLo = arena.words[lNb + 2u];
+                            lLHi = arena.words[lNb + 3u];
+                            lFirstVal = arena.words[lNb + 5u];
+                        }
                         if ((lLLo | lLHi) != 0u) {
-                            uint lFirstVal = arena.words[lNb + 5u];
                             ivec3 box2 = box1 | (lc1 << 2);
                             float t2 = t1;
                             ivec3 n2 = n1;
@@ -599,7 +713,7 @@ int reconcileCell(int lower, int size, float origin, float dir, float invDir, fl
 }
 
 bool traceChunkTree64Generic(
-    uint treeWordBase, uint valWordBase, int levels,
+    uint treeWordBase, uint valWordBase, int levels, bool isV2,
     vec3 localOrigin, vec3 dir, vec3 inv, bvec3 move,
     float tStart, float tLeave, ivec3 entryNorm,
     out float outDist, out uint outMat, out uint outLod, out ivec3 outCell, out ivec3 outNorm)
@@ -607,6 +721,7 @@ bool traceChunkTree64Generic(
     int side = 1 << levels;
     float t = tStart;
     ivec3 norm = entryNorm;
+    uint leafWordBase = isV2 ? (treeWordBase + (arena.words[treeWordBase + 5u] >> 2u)) : 0u;
 
     ivec3 c = ivec3(
         move.x ? reconcileCell(0, side, localOrigin.x, dir.x, inv.x, t) : clamp(int(floor(localOrigin.x)), 0, side - 1),
@@ -635,11 +750,25 @@ bool traceChunkTree64Generic(
         }
 
         while (true) {
-            uint nb = treeWordBase + 4u + curNode * 6u;
-            uint cLo = arena.words[nb + 0u], cHi = arena.words[nb + 1u];
-            uint lLo = arena.words[nb + 2u], lHi = arena.words[nb + 3u];
-            uint firstChild = arena.words[nb + 4u];
-            uint firstVal = arena.words[nb + 5u];
+            uint cLo, cHi, lLo, lHi, firstChild, firstVal;
+            if (isV2) {
+                if (curShift == 0) {
+                    uint nb = leafWordBase + (curNode << 2u);
+                    cLo = 0u; cHi = 0u; firstChild = 0u;
+                    lLo = arena.words[nb + 0u]; lHi = arena.words[nb + 1u];
+                    firstVal = arena.words[nb + 2u];
+                } else {
+                    uint nb = treeWordBase + 8u + (curNode << 3u);
+                    cLo = arena.words[nb + 0u]; cHi = arena.words[nb + 1u];
+                    lLo = arena.words[nb + 2u]; lHi = arena.words[nb + 3u];
+                    firstChild = arena.words[nb + 4u]; firstVal = arena.words[nb + 5u];
+                }
+            } else {
+                uint nb = treeWordBase + 4u + curNode * 6u;
+                cLo = arena.words[nb + 0u]; cHi = arena.words[nb + 1u];
+                lLo = arena.words[nb + 2u]; lHi = arena.words[nb + 3u];
+                firstChild = arena.words[nb + 4u]; firstVal = arena.words[nb + 5u];
+            }
 
             uint b = uint((((c.x >> curShift) & 3) << 4) | (((c.y >> curShift) & 3) << 2) | ((c.z >> curShift) & 3));
             bool isChild = (b < 32u) ? ((cLo & (1u << b)) != 0u) : ((cHi & (1u << (b - 32u))) != 0u);
@@ -863,10 +992,12 @@ void main() {
             }
             if (hitSub) {
                 int lv = int(ce.y >> 28u);
+                bool isV2 = (ce.z & 0x02000000u) != 0u;
+                uint leafWBase = ce.x + 8u + ((ce.w >> 24u) << 3u);
                 float hd; uint hm; uint hl; ivec3 hc; ivec3 hn;
                 bool ok = (lv == 6)
-                    ? traceChunkTree64Fast64(ce.x, ce.y & 0x0FFFFFFFu, localOrigin, rq.dir, inv, absInv, stepDir, posStep, move, tSubEnter, tSubLeave, subNorm, hd, hm, hl, hc, hn)
-                    : traceChunkTree64Generic(ce.x, ce.y & 0x0FFFFFFFu, lv, localOrigin, rq.dir, inv, move, tSubEnter, tSubLeave, subNorm, hd, hm, hl, hc, hn);
+                    ? traceChunkTree64Fast64(ce.x, ce.y & 0x0FFFFFFFu, isV2, leafWBase, localOrigin, rq.dir, inv, absInv, stepDir, posStep, move, tSubEnter, tSubLeave, subNorm, hd, hm, hl, hc, hn)
+                    : traceChunkTree64Generic(ce.x, ce.y & 0x0FFFFFFFu, lv, isV2, localOrigin, rq.dir, inv, move, tSubEnter, tSubLeave, subNorm, hd, hm, hl, hc, hn);
                 if (ok) {
                     uint pCell = uint(hc.x) | (uint(hc.y) << 10u) | (uint(hc.z) << 20u);
                     hitBuf.hits[rIdx] = RayHit(hd, hm | (hl << 16u), pCell, packNormalSteps(hn, totalSteps));
@@ -1033,9 +1164,11 @@ bool traceWorld(vec3 origin, vec3 dir, float maxDist, out float hitDist, out uin
             }
             if (hitSub) {
                 uint hl; ivec3 hc;
+                bool isV2 = (ce.z & 0x02000000u) != 0u;
+                uint leafWBase = ce.x + 8u + ((ce.w >> 24u) << 3u);
                 {{(fast64Only
-                    ? "bool ok = traceChunkTree64Fast64(ce.x, ce.y & 0x0FFFFFFFu, localOrigin, dir, inv, absInv, stepDir, posStep, move, tSubEnter, tSubLeave, subNorm, hitDist, hitMat, hl, hc, hitNorm);"
-                    : "int lv = int(ce.y >> 28u); bool ok = (lv == 6) ? traceChunkTree64Fast64(ce.x, ce.y & 0x0FFFFFFFu, localOrigin, dir, inv, absInv, stepDir, posStep, move, tSubEnter, tSubLeave, subNorm, hitDist, hitMat, hl, hc, hitNorm) : traceChunkTree64Generic(ce.x, ce.y & 0x0FFFFFFFu, lv, localOrigin, dir, inv, move, tSubEnter, tSubLeave, subNorm, hitDist, hitMat, hl, hc, hitNorm);")}}
+                    ? "bool ok = traceChunkTree64Fast64(ce.x, ce.y & 0x0FFFFFFFu, isV2, leafWBase, localOrigin, dir, inv, absInv, stepDir, posStep, move, tSubEnter, tSubLeave, subNorm, hitDist, hitMat, hl, hc, hitNorm);"
+                    : "int lv = int(ce.y >> 28u); bool ok = (lv == 6) ? traceChunkTree64Fast64(ce.x, ce.y & 0x0FFFFFFFu, isV2, leafWBase, localOrigin, dir, inv, absInv, stepDir, posStep, move, tSubEnter, tSubLeave, subNorm, hitDist, hitMat, hl, hc, hitNorm) : traceChunkTree64Generic(ce.x, ce.y & 0x0FFFFFFFu, lv, isV2, localOrigin, dir, inv, move, tSubEnter, tSubLeave, subNorm, hitDist, hitMat, hl, hc, hitNorm);")}}
                 if (ok) return true;
             }
         }

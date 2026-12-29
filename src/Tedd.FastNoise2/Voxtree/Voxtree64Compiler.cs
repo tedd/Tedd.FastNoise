@@ -1,7 +1,6 @@
 using System;
 using System.Buffers;
-using System.Buffers.Binary;
-using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -20,19 +19,22 @@ namespace Tedd.FastNoise2.Voxtree;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Supports two high-throughput pipelines:
+/// Supports two high-throughput pipelines built on <see cref="ITree64FastSampler{T}"/> and
+/// <see cref="Tree64{T}.BuildTopDownFastParallel{TSampler}(TSampler)"/>:
 /// </para>
 /// <list type="number">
 /// <item><description>
-/// <b>Staged Column + 3D Voxel Graph (<see cref="CompileTerrain"/>):</b> Evaluates a 2D/horizontal column graph once across
-/// <c>side x side</c> columns in AVX2 SIMD, builds a <c>2x2</c> min/max interval pyramid over every column output in microseconds,
-/// and propagates exact spatial intervals through the 3D voxel/cave material graph top-down in parallel across root subtrees.
-/// Empty sky, solid deep rock, and uniform ocean blocks collapse at <c>64^3</c>, <c>16^3</c>, or <c>4^3</c> with zero 3D voxel evaluation.
+/// <b>Staged Column + 3D Voxel Graph (<see cref="CompileTerrain"/> / <see cref="TryCompileTerrain(CompiledGraph2, CompiledGraph2, int, double, double, double, Span{byte}, out int, float, int, bool)"/>):</b>
+/// Evaluates a 2D/horizontal column graph once across <c>side x side</c> columns in AVX2 SIMD, builds a <c>2x2</c>
+/// min/max interval pyramid over every column output, and propagates exact spatial intervals through the 3D voxel/cave
+/// material graph top-down via Tedd.Voxtree's L3-aware parallel builder. Empty sky, solid deep rock, and uniform ocean
+/// blocks collapse at <c>64^3</c>, <c>16^3</c>, or <c>4^3</c> with zero 3D voxel evaluation.
 /// </description></item>
 /// <item><description>
-/// <b>Pure 3D Volumetric Graph (<see cref="CompileVolume"/>):</b> Propagates 3D spatial intervals directly through any
-/// <see cref="CompiledGraph2"/> material graph, pruning empty and uniform subtrees top-down and evaluating only surface-crossing
-/// <c>4x4x4</c> leaf bricks in 8-lane SIMD batches across CPU cores.
+/// <b>Pure 3D Volumetric Graph (<see cref="CompileVolume"/> / <see cref="TryCompileVolume(CompiledGraph2, int, double, double, double, Span{byte}, out int, float, int, bool)"/>):</b>
+/// Propagates 3D spatial intervals directly through any <see cref="CompiledGraph2"/> material graph with O(1) whole-chunk
+/// collapse via <see cref="ITree64FastSampler{T}.TryClassifySubcube"/>, evaluating only surface-crossing <c>4x4x4</c>
+/// leaf bricks directly into compacted <see cref="Tree64{T}"/> value storage.
 /// </description></item>
 /// </list>
 /// <para>
@@ -42,8 +44,6 @@ namespace Tedd.FastNoise2.Voxtree;
 /// </remarks>
 public static class Voxtree64Compiler
 {
-    private const ulong OddRootActiveMask = 0x0000_0000_0033_0033UL;
-
     /// <summary>
     /// Compiles a pure 3D volumetric material graph (inputs 0=X, 1=Y, 2=Z; output 0 = <see cref="ushort"/> material ID, 0 = air)
     /// top-down into a word-aligned <see cref="Tree64{T}"/> of <see cref="ushort"/>.
@@ -57,58 +57,81 @@ public static class Voxtree64Compiler
         float step = 1f,
         int minLeafLevel = 0)
     {
-        ArgumentNullException.ThrowIfNull(materialGraph);
-        if (materialGraph.InputCount > 3 || materialGraph.OutputCount != 1)
-            throw new ArgumentException("Volume material graph must take at most 3 inputs (X, Y, Z) and return 1 material output.");
-        if ((uint)levels > Tree64<ushort>.MaxLevels)
-            throw new ArgumentOutOfRangeException(nameof(levels));
-        if (minLeafLevel < 0 || minLeafLevel > levels)
-            throw new ArgumentOutOfRangeException(nameof(minLeafLevel));
-        if (!float.IsFinite(step) || step <= 0f)
-            throw new ArgumentOutOfRangeException(nameof(step));
+        ValidateVolumeArgs(materialGraph, levels, step, minLeafLevel);
 
         var ctx = materialGraph.CreateChunkContext(originX, originY, originZ);
-        var rootSampler = new VolumeTopDownSampler(materialGraph, ctx, step, minLeafLevel, 0, 0, 0);
-
-        int rootShift = GetRootShift(levels);
-        if (levels >= 4 && rootShift > minLeafLevel && Environment.ProcessorCount > 1)
+        var state = VolumeSamplerState.Acquire(materialGraph, ctx, step, levels, minLeafLevel, out bool ownsCached);
+        try
         {
-            ulong rootActiveMask = GetRootActiveMask(levels);
-            Span<ushort> rootLeafVals = stackalloc ushort[64];
-            rootSampler.ClassifyNode(0, 0, 0, rootShift, rootActiveMask, out ulong subMask, out ulong leafMask, rootLeafVals);
-            subMask &= rootActiveMask;
-            leafMask &= rootActiveMask & ~subMask;
-
-            int subCount = BitOperations.PopCount(subMask);
-            if (subCount == 0)
-                return BuildCollapsedOrSingleNodeRoot(levels, rootActiveMask, leafMask, rootLeafVals);
-
-            if (subCount >= 2)
-            {
-                int[] subSlots = new int[subCount];
-                FillSetBits(subMask, subSlots);
-                var subTrees = new Tree64<ushort>[subCount];
-                Parallel.ForEach(Partitioner.Create(0, subCount, 1), range =>
-                {
-                    for (int idx = range.Item1; idx < range.Item2; idx++)
-                    {
-                        int b = subSlots[idx];
-                        int bx = ((b >> 4) & 3) << rootShift;
-                        int by = ((b >> 2) & 3) << rootShift;
-                        int bz = (b & 3) << rootShift;
-                        var subSampler = new VolumeTopDownSampler(materialGraph, ctx, step, minLeafLevel, bx, by, bz);
-                        var subTree = new Tree64<ushort>(rootShift);
-                        subTree.BuildTopDown(ref subSampler);
-                        subTrees[idx] = subTree;
-                    }
-                });
-                return StitchRootSubtrees(levels, rootActiveMask, subMask, leafMask, rootLeafVals, subSlots, subTrees);
-            }
+            var sampler = new VolumeTopDownSampler(state);
+            var tree = new Tree64<ushort>(levels);
+            if (levels >= 5 && Environment.ProcessorCount > 1)
+                tree.BuildTopDownFastParallel(sampler);
+            else
+                tree.BuildTopDownFast(ref sampler);
+            return tree;
         }
+        finally
+        {
+            VolumeSamplerState.Release(state, ownsCached);
+        }
+    }
 
-        var tree = new Tree64<ushort>(levels);
-        tree.BuildTopDown(ref rootSampler);
-        return tree;
+    /// <summary>
+    /// Compiles a pure 3D volumetric material graph top-down directly into a caller-owned byte buffer
+    /// (zero result-array allocation).
+    /// </summary>
+    public static bool TryCompileVolume(
+        CompiledGraph2 materialGraph,
+        int levels,
+        double originX,
+        double originY,
+        double originZ,
+        Span<byte> destination,
+        out int bytesWritten,
+        float step = 1f,
+        int minLeafLevel = 0,
+        bool parallel = true)
+    {
+        ValidateVolumeArgs(materialGraph, levels, step, minLeafLevel);
+
+        var ctx = materialGraph.CreateChunkContext(originX, originY, originZ);
+        var state = VolumeSamplerState.Acquire(materialGraph, ctx, step, levels, minLeafLevel, out bool ownsCached);
+        try
+        {
+            var sampler = new VolumeTopDownSampler(state);
+            if (parallel && levels >= 5 && Environment.ProcessorCount > 1)
+                return Tree64<ushort>.TryBuildTopDownFastParallel(levels, sampler, destination, out bytesWritten);
+            return Tree64<ushort>.TryBuildTopDownFast(levels, ref sampler, destination, out bytesWritten);
+        }
+        finally
+        {
+            VolumeSamplerState.Release(state, ownsCached);
+        }
+    }
+
+    /// <summary>
+    /// Compiles a pure 3D volumetric material graph top-down directly into a caller-owned 32-bit word buffer
+    /// (such as a mapped Vulkan storage buffer) with zero result-array allocation.
+    /// </summary>
+    public static bool TryCompileVolume(
+        CompiledGraph2 materialGraph,
+        int levels,
+        double originX,
+        double originY,
+        double originZ,
+        Span<uint> destinationWords,
+        out int wordsWritten,
+        float step = 1f,
+        int minLeafLevel = 0,
+        bool parallel = true)
+    {
+        bool ok = TryCompileVolume(
+            materialGraph, levels, originX, originY, originZ,
+            MemoryMarshal.AsBytes(destinationWords), out int bytesWritten,
+            step, minLeafLevel, parallel);
+        wordsWritten = bytesWritten >> 2;
+        return ok;
     }
 
     /// <summary>
@@ -124,6 +147,208 @@ public static class Voxtree64Compiler
         float step = 1f,
         int minLeafLevel = 0)
     {
+        ValidateTerrainArgs(columnGraph, voxelGraph, levels, step, minLeafLevel);
+
+        int k = columnGraph.OutputCount;
+        int side = 1 << levels;
+        int colStep = 1 << minLeafLevel;
+        int gridSide = Math.Max(1, side >> minLeafLevel);
+
+        float colWorldStep = step * colStep;
+        float halfOffset = (colStep - 1) * 0.5f * step;
+        var colCtx = columnGraph.CreateChunkContext(originX + halfOffset, originZ + halfOffset, 0.0);
+        var voxCtx = voxelGraph.CreateChunkContext(originX, originY, originZ);
+
+        // 0. O(1) whole-chunk coarse interval early-exit (ALG-05): collapse sky, deep rock, and uniform ocean
+        // before evaluating any 2D columns or constructing the interval pyramid.
+        if (TryClassifyWholeTerrainChunk(columnGraph, colCtx, voxelGraph, voxCtx, side, gridSide, step, colWorldStep, k, out ushort uniformMat))
+            return new Tree64<ushort>(levels, uniformMat);
+
+        // 1. Evaluate the 2D column graph once across the (gridSide x gridSide) horizontal grid in AVX2 SIMD.
+        int colTotal = gridSide * gridSide;
+        float[] colValues = ArrayPool<float>.Shared.Rent(colTotal * k);
+        try
+        {
+            EvaluateColumnGridSimd(columnGraph, colCtx, gridSide, colWorldStep, k, colValues);
+
+            // 2. Build exact 2D min/max interval pyramid over each of the K column outputs for O(1) box queries.
+            using var pyramid = new ColumnIntervalPyramid(colValues, gridSide, minLeafLevel, levels, k);
+
+            var state = StagedTerrainSamplerState.Acquire(
+                voxelGraph, voxCtx, in pyramid, colValues, gridSide, levels, minLeafLevel, k, step, out bool ownsCached);
+            try
+            {
+                var sampler = new StagedTerrainTopDownSampler(state);
+                var tree = new Tree64<ushort>(levels);
+                if (levels >= 5 && Environment.ProcessorCount > 1)
+                    tree.BuildTopDownFastParallel(sampler);
+                else
+                    tree.BuildTopDownFast(ref sampler);
+                return tree;
+            }
+            finally
+            {
+                StagedTerrainSamplerState.Release(state, ownsCached);
+            }
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(colValues);
+        }
+    }
+
+    /// <summary>
+    /// Compiles a staged 2D column graph + 3D voxel material graph top-down directly into a caller-owned byte buffer
+    /// (zero result-array allocation).
+    /// </summary>
+    public static bool TryCompileTerrain(
+        CompiledGraph2 columnGraph,
+        CompiledGraph2 voxelGraph,
+        int levels,
+        double originX,
+        double originY,
+        double originZ,
+        Span<byte> destination,
+        out int bytesWritten,
+        float step = 1f,
+        int minLeafLevel = 0,
+        bool parallel = true)
+    {
+        ValidateTerrainArgs(columnGraph, voxelGraph, levels, step, minLeafLevel);
+
+        int k = columnGraph.OutputCount;
+        int side = 1 << levels;
+        int colStep = 1 << minLeafLevel;
+        int gridSide = Math.Max(1, side >> minLeafLevel);
+
+        float colWorldStep = step * colStep;
+        float halfOffset = (colStep - 1) * 0.5f * step;
+        var colCtx = columnGraph.CreateChunkContext(originX + halfOffset, originZ + halfOffset, 0.0);
+        var voxCtx = voxelGraph.CreateChunkContext(originX, originY, originZ);
+
+        if (TryClassifyWholeTerrainChunk(columnGraph, colCtx, voxelGraph, voxCtx, side, gridSide, step, colWorldStep, k, out ushort uniformMat))
+            return Tree64<ushort>.TryBuildUniform(uniformMat, levels, destination, out bytesWritten);
+
+        int colTotal = gridSide * gridSide;
+        float[] colValues = ArrayPool<float>.Shared.Rent(colTotal * k);
+        try
+        {
+            EvaluateColumnGridSimd(columnGraph, colCtx, gridSide, colWorldStep, k, colValues);
+            using var pyramid = new ColumnIntervalPyramid(colValues, gridSide, minLeafLevel, levels, k);
+
+            var state = StagedTerrainSamplerState.Acquire(
+                voxelGraph, voxCtx, in pyramid, colValues, gridSide, levels, minLeafLevel, k, step, out bool ownsCached);
+            try
+            {
+                var sampler = new StagedTerrainTopDownSampler(state);
+                if (parallel && levels >= 5 && Environment.ProcessorCount > 1)
+                    return Tree64<ushort>.TryBuildTopDownFastParallel(levels, sampler, destination, out bytesWritten);
+                return Tree64<ushort>.TryBuildTopDownFast(levels, ref sampler, destination, out bytesWritten);
+            }
+            finally
+            {
+                StagedTerrainSamplerState.Release(state, ownsCached);
+            }
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(colValues);
+        }
+    }
+
+    [SkipLocalsInit]
+    private static bool TryClassifyWholeTerrainChunk(
+        CompiledGraph2 columnGraph,
+        CompiledGraph2.ChunkGraphContext colCtx,
+        CompiledGraph2 voxelGraph,
+        CompiledGraph2.ChunkGraphContext voxCtx,
+        int side,
+        int gridSide,
+        float step,
+        float colWorldStep,
+        int k,
+        out ushort uniformMaterial)
+    {
+        int colNodes = columnGraph.Nodes.Count;
+        Span<FloatInterval> colRegs = colNodes <= 64
+            ? stackalloc FloatInterval[colNodes]
+            : SamplerThreadScratch.GetIntervals(colNodes);
+        Span<FloatInterval> colIn = stackalloc FloatInterval[2];
+        float colExtent = MathF.Max(0f, (gridSide - 1) * colWorldStep);
+        colIn[0] = new FloatInterval(0f, colExtent);
+        colIn[1] = new FloatInterval(0f, colExtent);
+        colCtx.EvaluateIntervalsCore(colIn, colRegs);
+
+        int voxNodes = voxelGraph.Nodes.Count;
+        Span<FloatInterval> voxRegs = voxNodes <= 64
+            ? stackalloc FloatInterval[voxNodes]
+            : SamplerThreadScratch.GetIntervals(voxNodes);
+        Span<FloatInterval> voxIn = (3 + k) <= 16
+            ? stackalloc FloatInterval[3 + k]
+            : new FloatInterval[3 + k];
+        float voxExtent = MathF.Max(0f, (side - 1) * step);
+        voxIn[0] = new FloatInterval(0f, voxExtent);
+        voxIn[1] = new FloatInterval(0f, voxExtent);
+        voxIn[2] = new FloatInterval(0f, voxExtent);
+        var colOuts = columnGraph.Outputs;
+        for (int c = 0; c < k; c++)
+            voxIn[3 + c] = colRegs[colOuts[c]];
+
+        voxCtx.EvaluateIntervalsCore(voxIn, voxRegs);
+        FloatInterval matRange = voxRegs[voxelGraph.Outputs[0]];
+        int minMat = ClampMaterial(matRange.Min);
+        int maxMat = ClampMaterial(matRange.Max);
+        if (minMat == maxMat && matRange.Max - matRange.Min < 0.5f)
+        {
+            uniformMaterial = (ushort)minMat;
+            return true;
+        }
+
+        uniformMaterial = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Compiles a staged 2D column graph + 3D voxel material graph top-down directly into a caller-owned 32-bit word buffer
+    /// (such as a mapped Vulkan storage buffer) with zero result-array allocation.
+    /// </summary>
+    public static bool TryCompileTerrain(
+        CompiledGraph2 columnGraph,
+        CompiledGraph2 voxelGraph,
+        int levels,
+        double originX,
+        double originY,
+        double originZ,
+        Span<uint> destinationWords,
+        out int wordsWritten,
+        float step = 1f,
+        int minLeafLevel = 0,
+        bool parallel = true)
+    {
+        bool ok = TryCompileTerrain(
+            columnGraph, voxelGraph, levels, originX, originY, originZ,
+            MemoryMarshal.AsBytes(destinationWords), out int bytesWritten,
+            step, minLeafLevel, parallel);
+        wordsWritten = bytesWritten >> 2;
+        return ok;
+    }
+
+    private static void ValidateVolumeArgs(CompiledGraph2 materialGraph, int levels, float step, int minLeafLevel)
+    {
+        ArgumentNullException.ThrowIfNull(materialGraph);
+        if (materialGraph.InputCount > 3 || materialGraph.OutputCount != 1)
+            throw new ArgumentException("Volume material graph must take at most 3 inputs (X, Y, Z) and return 1 material output.");
+        if ((uint)levels > Tree64<ushort>.MaxLevels)
+            throw new ArgumentOutOfRangeException(nameof(levels));
+        if (minLeafLevel < 0 || minLeafLevel > levels)
+            throw new ArgumentOutOfRangeException(nameof(minLeafLevel));
+        if (!float.IsFinite(step) || step <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(step));
+    }
+
+    private static void ValidateTerrainArgs(
+        CompiledGraph2 columnGraph, CompiledGraph2 voxelGraph, int levels, float step, int minLeafLevel)
+    {
         ArgumentNullException.ThrowIfNull(columnGraph);
         ArgumentNullException.ThrowIfNull(voxelGraph);
         if (columnGraph.InputCount > 2 || columnGraph.OutputCount < 1)
@@ -137,288 +362,185 @@ public static class Voxtree64Compiler
             throw new ArgumentOutOfRangeException(nameof(minLeafLevel));
         if (!float.IsFinite(step) || step <= 0f)
             throw new ArgumentOutOfRangeException(nameof(step));
+    }
 
-        int side = 1 << levels;
-        int colStep = 1 << minLeafLevel;
-        int gridSide = Math.Max(1, side >> minLeafLevel);
+    private static class SamplerThreadScratch
+    {
+        [ThreadStatic] private static Vector256<float>[]? t_avxRegs;
+        [ThreadStatic] private static Vector<float>[]? t_simdRegs;
+        [ThreadStatic] private static float[]? t_scalarRegs;
+        [ThreadStatic] private static FloatInterval[]? t_intervalRegs;
+        [ThreadStatic] private static float[]? t_leafInputs;
 
-        // 1. Evaluate the 2D column graph once across the (gridSide x gridSide) horizontal grid in AVX2 SIMD!
-        float colWorldStep = step * colStep;
-        float halfOffset = (colStep - 1) * 0.5f * step;
-        var colCtx = columnGraph.CreateChunkContext(originX + halfOffset, originZ + halfOffset, 0.0);
-
-        int colTotal = gridSide * gridSide;
-        float[] colValues = ArrayPool<float>.Shared.Rent(colTotal * k);
-        try
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static Span<Vector256<float>> GetAvx(int n)
         {
-            EvaluateColumnGridSimd(columnGraph, colCtx, gridSide, colWorldStep, k, colValues);
+            var a = t_avxRegs;
+            if (a is null || a.Length < n)
+                t_avxRegs = a = new Vector256<float>[n];
+            return a.AsSpan(0, n);
+        }
 
-            // 2. Build exact 2D min/max interval pyramid over each of the K column outputs for O(1) box queries.
-            using var pyramid = new ColumnIntervalPyramid(colValues, gridSide, minLeafLevel, levels, k);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static Vector<float>[] GetSimd(int n)
+        {
+            var a = t_simdRegs;
+            if (a is null || a.Length < n)
+                t_simdRegs = a = new Vector<float>[n];
+            return a;
+        }
 
-            var voxCtx = voxelGraph.CreateChunkContext(originX, originY, originZ);
-            var rootSampler = new StagedTerrainTopDownSampler(
-                voxelGraph, voxCtx, pyramid, colValues, gridSide, minLeafLevel, k, step, 0, 0, 0);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static Span<float> GetScalar(int n)
+        {
+            var a = t_scalarRegs;
+            if (a is null || a.Length < n)
+                t_scalarRegs = a = new float[n];
+            return a.AsSpan(0, n);
+        }
 
-            int rootShift = GetRootShift(levels);
-            if (levels >= 4 && rootShift > minLeafLevel)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static Span<FloatInterval> GetIntervals(int n)
+        {
+            var a = t_intervalRegs;
+            if (a is null || a.Length < n)
+                t_intervalRegs = a = new FloatInterval[n];
+            return a.AsSpan(0, n);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static float[] GetLeafInputs(int n)
+        {
+            var a = t_leafInputs;
+            if (a is null || a.Length < n)
+                t_leafInputs = a = new float[n];
+            return a;
+        }
+    }
+
+    // 2 KiB L1D-resident SIMD-12 stream-compaction lookup table (8 packed byte lane indices per 8-bit mask).
+    private static readonly ulong[] s_compressPerm8 = CreateCompressPerm8();
+
+    private static ulong[] CreateCompressPerm8()
+    {
+        var table = new ulong[256];
+        for (int m = 0; m < 256; m++)
+        {
+            ulong packed = 0UL;
+            int outLane = 0;
+            for (int bit = 0; bit < 8; bit++)
             {
-                ulong rootActiveMask = GetRootActiveMask(levels);
-                Span<ushort> rootLeafVals = stackalloc ushort[64];
-                rootSampler.ClassifyNode(0, 0, 0, rootShift, rootActiveMask, out ulong subMask, out ulong leafMask, rootLeafVals);
-                subMask &= rootActiveMask;
-                leafMask &= rootActiveMask & ~subMask;
-
-                int subCount = BitOperations.PopCount(subMask);
-                if (subCount == 0)
-                    return BuildCollapsedOrSingleNodeRoot(levels, rootActiveMask, leafMask, rootLeafVals);
-
-                if (subCount >= 2 && Environment.ProcessorCount > 1)
+                if ((m & (1 << bit)) != 0)
                 {
-                    int[] subSlots = new int[subCount];
-                    FillSetBits(subMask, subSlots);
-                    var subTrees = new Tree64<ushort>[subCount];
-                    var sharedPyramid = pyramid;
-                    var sharedCols = colValues;
-                    Parallel.ForEach(Partitioner.Create(0, subCount, 1), range =>
-                    {
-                        for (int idx = range.Item1; idx < range.Item2; idx++)
-                        {
-                            int b = subSlots[idx];
-                            int bx = ((b >> 4) & 3) << rootShift;
-                            int by = ((b >> 2) & 3) << rootShift;
-                            int bz = (b & 3) << rootShift;
-                            var subSampler = new StagedTerrainTopDownSampler(
-                                voxelGraph, voxCtx, sharedPyramid, sharedCols, gridSide, minLeafLevel, k, step, bx, by, bz);
-                            var subTree = new Tree64<ushort>(rootShift);
-                            subTree.BuildTopDown(ref subSampler);
-                            subTrees[idx] = subTree;
-                        }
-                    });
-                    return StitchRootSubtrees(levels, rootActiveMask, subMask, leafMask, rootLeafVals, subSlots, subTrees);
+                    packed |= (ulong)(uint)bit << (outLane << 3);
+                    outLane++;
                 }
             }
+            table[m] = packed;
+        }
+        return table;
+    }
 
-            var tree = new Tree64<ushort>(levels);
-            tree.BuildTopDown(ref rootSampler);
-            return tree;
-        }
-        finally
-        {
-            ArrayPool<float>.Shared.Return(colValues);
-        }
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowLeafDestinationTooSmall() =>
+        throw new ArgumentException("Compacted leaf destination span must have length >= 64.");
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe void FillLeafCoords64Avx2(
+        float* pX, float* pY, float* pZ,
+        int parentX, int parentY, int parentZ, int blockVoxels, float step, float half)
+    {
+        float x0 = parentX * step + half;
+        float x1 = (parentX + blockVoxels) * step + half;
+        float x2 = (parentX + (blockVoxels << 1)) * step + half;
+        float x3 = (parentX + blockVoxels * 3) * step + half;
+
+        float y0 = parentY * step + half;
+        float y1 = (parentY + blockVoxels) * step + half;
+        float y2 = (parentY + (blockVoxels << 1)) * step + half;
+        float y3 = (parentY + blockVoxels * 3) * step + half;
+
+        float z0 = parentZ * step + half;
+        float z1 = (parentZ + blockVoxels) * step + half;
+        float z2 = (parentZ + (blockVoxels << 1)) * step + half;
+        float z3 = (parentZ + blockVoxels * 3) * step + half;
+
+        Vector256<float> vx0 = Vector256.Create(x0);
+        Vector256<float> vx1 = Vector256.Create(x1);
+        Vector256<float> vx2 = Vector256.Create(x2);
+        Vector256<float> vx3 = Vector256.Create(x3);
+        Avx.Store(pX + 0, vx0);  Avx.Store(pX + 8, vx0);
+        Avx.Store(pX + 16, vx1); Avx.Store(pX + 24, vx1);
+        Avx.Store(pX + 32, vx2); Avx.Store(pX + 40, vx2);
+        Avx.Store(pX + 48, vx3); Avx.Store(pX + 56, vx3);
+
+        Vector256<float> vyLo = Vector256.Create(Vector128.Create(y0), Vector128.Create(y1));
+        Vector256<float> vyHi = Vector256.Create(Vector128.Create(y2), Vector128.Create(y3));
+        Avx.Store(pY + 0, vyLo);  Avx.Store(pY + 8, vyHi);
+        Avx.Store(pY + 16, vyLo); Avx.Store(pY + 24, vyHi);
+        Avx.Store(pY + 32, vyLo); Avx.Store(pY + 40, vyHi);
+        Avx.Store(pY + 48, vyLo); Avx.Store(pY + 56, vyHi);
+
+        Vector128<float> vz4 = Vector128.Create(z0, z1, z2, z3);
+        Vector256<float> vz = Vector256.Create(vz4, vz4);
+        Avx.Store(pZ + 0, vz);  Avx.Store(pZ + 8, vz);
+        Avx.Store(pZ + 16, vz); Avx.Store(pZ + 24, vz);
+        Avx.Store(pZ + 32, vz); Avx.Store(pZ + 40, vz);
+        Avx.Store(pZ + 48, vz); Avx.Store(pZ + 56, vz);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int GetRootShift(int levels) => levels <= 1 ? 0 : ((levels - 1) & ~1);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ulong GetRootActiveMask(int levels) =>
-        levels == 0 ? 1UL : ((levels & 1) != 0 ? OddRootActiveMask : ulong.MaxValue);
-
-    private static void FillSetBits(ulong mask, Span<int> dst)
+    private static unsafe ulong CompactMaterials64Avx2(float* outFloats, Span<ushort> compactedLeafValues)
     {
-        int i = 0;
-        while (mask != 0)
+        if (compactedLeafValues.Length < 64)
+            ThrowLeafDestinationTooSmall();
+
+        Vector256<float> vZero = Vector256<float>.Zero;
+        Vector256<float> vHalf = Vector256.Create(0.5f);
+        Vector256<float> vMaxMat = Vector256.Create(65535f);
+        Vector256<int> vZeroI = Vector256<int>.Zero;
+
+        ref ulong permTable = ref MemoryMarshal.GetArrayDataReference(s_compressPerm8);
+        ref ushort dstRef = ref MemoryMarshal.GetReference(compactedLeafValues);
+        ulong leafMask = 0UL;
+        nuint leafOut = 0;
+
+        for (int v = 0; v < 8; v++)
         {
-            dst[i++] = BitOperations.TrailingZeroCount(mask);
-            mask &= mask - 1UL;
-        }
-    }
+            Vector256<float> raw = Avx.LoadVector256(outFloats + (v << 3));
+            // VMAXPS(raw, 0) maps negatives & NaN to 0; VMINPS(..., 65535) maps >= 65535 & +Inf to 65535.
+            Vector256<float> clamped = Avx.Min(Avx.Max(raw, vZero), vMaxMat);
+            Vector256<int> mats = Avx.ConvertToVector256Int32WithTruncation(Avx.Add(clamped, vHalf));
 
-    private static Tree64<ushort> BuildCollapsedOrSingleNodeRoot(
-        int levels, ulong rootActiveMask, ulong leafMask, ReadOnlySpan<ushort> slotValues)
-    {
-        ulong chk = leafMask;
-        while (chk != 0)
-        {
-            int b = BitOperations.TrailingZeroCount(chk);
-            chk &= chk - 1UL;
-            if (slotValues[b] == 0)
-                leafMask &= ~(1UL << b);
-        }
-
-        if (leafMask == 0)
-            return new Tree64<ushort>(levels, 0);
-
-        if (leafMask == rootActiveMask)
-        {
-            int first = BitOperations.TrailingZeroCount(rootActiveMask);
-            ushort v0 = slotValues[first];
-            bool allSame = true;
-            ulong rem = rootActiveMask & (rootActiveMask - 1UL);
-            while (rem != 0)
-            {
-                int b = BitOperations.TrailingZeroCount(rem);
-                rem &= rem - 1UL;
-                if (slotValues[b] != v0) { allSame = false; break; }
-            }
-            if (allSame)
-                return new Tree64<ushort>(levels, v0);
-        }
-
-        int leafCount = BitOperations.PopCount(leafMask);
-        int valuesOffset = 16 + 24;
-        int totalBytes = (valuesOffset + leafCount * 2 + 3) & ~3;
-        var encoded = new byte[totalBytes];
-        WriteTree64U16Header(encoded, levels, nodeCount: 1u, valueCount: (uint)leafCount, valuesOffset: (uint)valuesOffset);
-
-        var nodes = MemoryMarshal.Cast<byte, Tree64Node>(encoded.AsSpan(16, 24));
-        nodes[0] = new Tree64Node(0UL, leafMask, 0u, 0u);
-
-        var vals = MemoryMarshal.Cast<byte, ushort>(encoded.AsSpan(valuesOffset, leafCount * 2));
-        int vc = 0;
-        ulong rl = leafMask;
-        while (rl != 0)
-        {
-            int b = BitOperations.TrailingZeroCount(rl);
-            rl &= rl - 1UL;
-            vals[vc++] = slotValues[b];
-        }
-        return Tree64<ushort>.FromEncoded(encoded);
-    }
-
-    private static Tree64<ushort> StitchRootSubtrees(
-        int levels,
-        ulong rootActiveMask,
-        ulong initSubMask,
-        ulong initLeafMask,
-        ReadOnlySpan<ushort> initLeafValues,
-        int[] subSlots,
-        Tree64<ushort>[] subTrees)
-    {
-        ulong finalChildMask = 0;
-        ulong finalLeafMask = initLeafMask & rootActiveMask & ~initSubMask;
-        Span<ushort> finalSlotValues = stackalloc ushort[64];
-        initLeafValues.Slice(0, 64).CopyTo(finalSlotValues);
-
-        ulong chk = finalLeafMask;
-        while (chk != 0)
-        {
-            int b = BitOperations.TrailingZeroCount(chk);
-            chk &= chk - 1UL;
-            if (finalSlotValues[b] == 0)
-                finalLeafMask &= ~(1UL << b);
-        }
-
-        for (int i = 0; i < subSlots.Length; i++)
-        {
-            int b = subSlots[i];
-            var subSpan = subTrees[i].AsSpan();
-            switch (subSpan.StorageKind)
-            {
-                case Tree64StorageKind.Empty:
-                    break;
-                case Tree64StorageKind.Uniform:
-                {
-                    ushort u = subSpan.Get(0, 0, 0);
-                    if (u != 0)
-                    {
-                        finalLeafMask |= 1UL << b;
-                        finalSlotValues[b] = u;
-                    }
-                    break;
-                }
-                case Tree64StorageKind.Tree:
-                    finalChildMask |= 1UL << b;
-                    break;
-            }
-        }
-
-        if (finalChildMask == 0)
-            return BuildCollapsedOrSingleNodeRoot(levels, rootActiveMask, finalLeafMask, finalSlotValues);
-
-        int rootChildCount = BitOperations.PopCount(finalChildMask);
-        int rootLeafCount = BitOperations.PopCount(finalLeafMask);
-        int totalNodes = 1 + rootChildCount;
-        int totalValues = rootLeafCount;
-
-        for (int i = 0; i < subSlots.Length; i++)
-        {
-            if ((finalChildMask & (1UL << subSlots[i])) == 0)
-                continue;
-            var sp = subTrees[i].AsSpan();
-            totalNodes += sp.NodeCount - 1;
-            totalValues += sp.ValueCount;
-        }
-
-        int valuesOffset = 16 + totalNodes * 24;
-        int totalBytes = (valuesOffset + totalValues * 2 + 3) & ~3;
-        var encoded = new byte[totalBytes];
-        WriteTree64U16Header(encoded, levels, (uint)totalNodes, (uint)totalValues, (uint)valuesOffset);
-
-        var dstNodes = MemoryMarshal.Cast<byte, Tree64Node>(encoded.AsSpan(16, totalNodes * 24));
-        var dstValues = MemoryMarshal.Cast<byte, ushort>(encoded.AsSpan(valuesOffset, totalValues * 2));
-
-        dstNodes[0] = new Tree64Node(finalChildMask, finalLeafMask, firstChildIndex: 1u, firstValueIndex: 0u);
-
-        int valCursor = 0;
-        ulong rl = finalLeafMask;
-        while (rl != 0)
-        {
-            int b = BitOperations.TrailingZeroCount(rl);
-            rl &= rl - 1UL;
-            dstValues[valCursor++] = finalSlotValues[b];
-        }
-
-        int childSlotIdx = 0;
-        int descNodeCursor = 1 + rootChildCount;
-
-        for (int i = 0; i < subSlots.Length; i++)
-        {
-            if ((finalChildMask & (1UL << subSlots[i])) == 0)
+            Vector256<int> isZero = Avx2.CompareEqual(mats, vZeroI);
+            uint nzMask = (uint)~Avx.MoveMask(isZero.AsSingle()) & 0xFFu;
+            if (nzMask == 0u)
                 continue;
 
-            var subSpan = subTrees[i].AsSpan();
-            ReadOnlySpan<byte> subBytes = subSpan.Data;
-            int subNodesLen = subSpan.NodeCount;
-            int subValsLen = subSpan.ValueCount;
-            int subValsOff = subSpan.ValuesByteOffset;
+            leafMask |= (ulong)nzMask << (v << 3);
 
-            var srcNodes = MemoryMarshal.Cast<byte, Tree64Node>(subBytes.Slice(16, subNodesLen * 24));
-            var srcVals = MemoryMarshal.Cast<byte, ushort>(subBytes.Slice(subValsOff, subValsLen * 2));
-
-            uint nodeDelta = (uint)(descNodeCursor - 1);
-            uint valDelta = (uint)valCursor;
-
-            dstNodes[1 + childSlotIdx] = RelocateNode(in srcNodes[0], nodeDelta, valDelta);
-            for (int m = 1; m < subNodesLen; m++)
-                dstNodes[descNodeCursor + (m - 1)] = RelocateNode(in srcNodes[m], nodeDelta, valDelta);
-            descNodeCursor += subNodesLen - 1;
-
-            if (subValsLen > 0)
+            Vector256<int> packedInts;
+            if (nzMask == 0xFFu)
             {
-                srcVals.CopyTo(dstValues.Slice(valCursor, subValsLen));
-                valCursor += subValsLen;
+                packedInts = mats;
+            }
+            else
+            {
+                ulong perm = Unsafe.Add(ref permTable, (nuint)nzMask);
+                Vector256<int> permIdx = Avx2.ConvertToVector256Int32(Vector128.CreateScalarUnsafe(perm).AsByte());
+                packedInts = Avx2.PermuteVar8x32(mats, permIdx);
             }
 
-            childSlotIdx++;
+            Vector128<ushort> packedU16 = Sse41.PackUnsignedSaturate(packedInts.GetLower(), packedInts.GetUpper());
+            packedU16.StoreUnsafe(ref dstRef, leafOut);
+            leafOut += (nuint)(uint)BitOperations.PopCount(nzMask);
         }
 
-        return Tree64<ushort>.FromEncoded(encoded);
+        return leafMask;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Tree64Node RelocateNode(in Tree64Node n, uint nodeDelta, uint valDelta)
-    {
-        uint fc = n.ChildMask != 0 ? n.FirstChildIndex + nodeDelta : 0u;
-        uint fv = n.LeafMask != 0 ? n.FirstValueIndex + valDelta : 0u;
-        return new Tree64Node(n.ChildMask, n.LeafMask, fc, fv);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void WriteTree64U16Header(Span<byte> dst, int levels, uint nodeCount, uint valueCount, uint valuesOffset)
-    {
-        // Magic = 0x56 ('V'), FormatVersion = 1, SizeCode(ushort = 2B) = 1 -> byte1 = 0x11
-        uint word0 = 0x56u | (0x11u << 8) | ((uint)(byte)levels << 16) | ((uint)Tree64StorageKind.Tree << 24);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst, word0);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst.Slice(4, 4), nodeCount);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst.Slice(8, 4), valueCount);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst.Slice(12, 4), valuesOffset);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void EvaluateColumnGridSimd(
+    private static unsafe void EvaluateColumnGridSimd(
         CompiledGraph2 colGraph,
         CompiledGraph2.ChunkGraphContext colCtx,
         int gridSide,
@@ -426,143 +548,262 @@ public static class Voxtree64Compiler
         int k,
         float[] colValues)
     {
+        int colTotal = gridSide * gridSide;
+        // Only pay thread-pool barrier cost when the 2D column grid exceeds 128x128 (16,384 columns).
+        if (colTotal >= 16_384 && Environment.ProcessorCount > 1)
+        {
+            EvaluateColumnGridParallel(colGraph, colCtx, gridSide, colStep, k, colValues);
+            return;
+        }
+
+        if (colCtx.HasCompiledGridRowKernel && gridSide >= 8 && k <= 16)
+        {
+            int vecs = gridSide >> 3;
+            int tailStart = vecs << 3;
+            fixed (float* colBase = colValues)
+            {
+                float** rowPtrs = stackalloc float*[16];
+                for (int gz = 0; gz < gridSide; gz++)
+                {
+                    nuint rowOff = (nuint)(uint)(gz * gridSide);
+                    for (int c = 0; c < k; c++)
+                        rowPtrs[c] = colBase + (nuint)(uint)(c * colTotal) + rowOff;
+
+                    colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, gz * colStep, 0f, rowPtrs, vecs);
+
+                    if (tailStart < gridSide)
+                        EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, tailStart);
+                }
+            }
+            return;
+        }
+
+        for (int gz = 0; gz < gridSide; gz++)
+            EvaluateColumnRowFallback(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static unsafe void EvaluateColumnGridParallel(
+        CompiledGraph2 colGraph,
+        CompiledGraph2.ChunkGraphContext colCtx,
+        int gridSide,
+        float colStep,
+        int k,
+        float[] colValues)
+    {
+        int colTotal = gridSide * gridSide;
+        bool useCompiled = colCtx.HasCompiledGridRowKernel && gridSide >= 8 && k <= 16;
+        int vecs = gridSide >> 3;
+        int tailStart = vecs << 3;
+
+        Parallel.For(0, gridSide, gz =>
+        {
+            if (useCompiled)
+            {
+                fixed (float* colBase = colValues)
+                {
+                    float** rowPtrs = stackalloc float*[16];
+                    nuint rowOff = (nuint)(uint)(gz * gridSide);
+                    for (int c = 0; c < k; c++)
+                        rowPtrs[c] = colBase + (nuint)(uint)(c * colTotal) + rowOff;
+                    colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, gz * colStep, 0f, rowPtrs, vecs);
+                }
+                if (tailStart < gridSide)
+                    EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, tailStart);
+            }
+            else
+            {
+                EvaluateColumnRowFallback(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz);
+            }
+        });
+    }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void EvaluateColumnRowScalarTail(
+        CompiledGraph2 colGraph,
+        CompiledGraph2.ChunkGraphContext colCtx,
+        int gridSide,
+        int colTotal,
+        float colStep,
+        int k,
+        float[] colValues,
+        int gz,
+        int startGx)
+    {
         int nodeCount = colGraph.Nodes.Count;
         var outIds = colGraph.Outputs;
-        bool useAvx2 = Avx2Kernels2.IsSupported && gridSide >= 8;
-        int lanes = VectorOps2.Count;
-        bool useVec = !useAvx2 && Vector.IsHardwareAccelerated && gridSide >= lanes;
+        Span<float> sRegs = nodeCount <= 64
+            ? stackalloc float[nodeCount]
+            : SamplerThreadScratch.GetScalar(nodeCount);
+        Span<float> sIn = stackalloc float[2];
+        sIn[1] = gz * colStep;
+        int rowOff = gz * gridSide;
 
-        void EvalRow(int gz)
+        for (int gx = startGx; gx < gridSide; gx++)
         {
-            float lz = gz * colStep;
-            int gx = 0;
+            sIn[0] = gx * colStep;
+            colCtx.EvaluateGeneric<ScalarOps2, float, int>(sIn, sRegs);
+            int idx = rowOff + gx;
+            for (int c = 0; c < k; c++)
+                colValues[c * colTotal + idx] = sRegs[outIds[c]];
+        }
+    }
 
-            if (useAvx2)
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static unsafe void EvaluateColumnRowFallback(
+        CompiledGraph2 colGraph,
+        CompiledGraph2.ChunkGraphContext colCtx,
+        int gridSide,
+        int colTotal,
+        float colStep,
+        int k,
+        float[] colValues,
+        int gz)
+    {
+        int nodeCount = colGraph.Nodes.Count;
+        var outIds = colGraph.Outputs;
+        float lz = gz * colStep;
+        int gx = 0;
+        int rowOff = gz * gridSide;
+
+        if (colCtx.HasCompiledGridRowKernel && gridSide >= 8)
+        {
+            int vecs = gridSide >> 3;
+            fixed (float* colBase = colValues)
             {
-                Span<Vector256<float>> aRegs = nodeCount <= 64
-                    ? stackalloc Vector256<float>[nodeCount]
-                    : new Vector256<float>[nodeCount];
-                Span<Vector256<float>> aIn = stackalloc Vector256<float>[2];
-                aIn[1] = Vector256.Create(lz);
-                Vector256<float> vLx = Avx2Kernels2.Ramp(0f, colStep);
-                Vector256<float> vStep8 = Vector256.Create(8f * colStep);
-                Span<float> laneScratch = stackalloc float[8];
-                ref float scratchRef = ref MemoryMarshal.GetReference(laneScratch);
-
-                for (; gx + 8 <= gridSide; gx += 8)
-                {
-                    aIn[0] = vLx;
-                    colCtx.EvaluateAvx2(aIn, aRegs);
-                    for (int c = 0; c < k; c++)
-                    {
-                        Vector256.StoreUnsafe(aRegs[outIds[c]], ref scratchRef);
-                        for (int l = 0; l < 8; l++)
-                            colValues[((gx + l) * gridSide + gz) * k + c] = laneScratch[l];
-                    }
-                    vLx = Avx.Add(vLx, vStep8);
-                }
+                float** rowPtrs = stackalloc float*[k];
+                for (int c = 0; c < k; c++)
+                    rowPtrs[c] = colBase + (nuint)(uint)(c * colTotal + rowOff);
+                colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, lz, 0f, rowPtrs, vecs);
             }
-            else if (useVec)
-            {
-                Vector<float>[] vRegs = new Vector<float>[nodeCount];
-                Span<Vector<float>> vIn = stackalloc Vector<float>[2];
-                vIn[1] = VectorOps2.F(lz);
-                Vector<float> vLx = VectorOps2.Ramp(0f, colStep);
-                Vector<float> vStepLanes = VectorOps2.F(lanes * colStep);
-                Span<float> laneScratch = stackalloc float[lanes];
+            gx = vecs << 3;
+        }
+        else if (Avx2Kernels2.IsSupported && gridSide >= 8)
+        {
+            Span<Vector256<float>> aRegs = nodeCount <= 48
+                ? stackalloc Vector256<float>[nodeCount]
+                : SamplerThreadScratch.GetAvx(nodeCount);
+            Span<Vector256<float>> aIn = stackalloc Vector256<float>[2];
+            aIn[1] = Vector256.Create(lz);
+            Vector256<float> vLx = Avx2Kernels2.Ramp(0f, colStep);
+            Vector256<float> vStep8 = Vector256.Create(8f * colStep);
+            ref float colRef = ref MemoryMarshal.GetArrayDataReference(colValues);
 
-                for (; gx + lanes <= gridSide; gx += lanes)
-                {
-                    vIn[0] = vLx;
-                    colCtx.EvaluateGeneric<VectorOps2, Vector<float>, Vector<int>>(vIn, vRegs);
-                    for (int c = 0; c < k; c++)
-                    {
-                        vRegs[outIds[c]].CopyTo(laneScratch);
-                        for (int l = 0; l < lanes; l++)
-                            colValues[((gx + l) * gridSide + gz) * k + c] = laneScratch[l];
-                    }
-                    vLx += vStepLanes;
-                }
+            for (; gx + 8 <= gridSide; gx += 8)
+            {
+                aIn[0] = vLx;
+                colCtx.EvaluateAvx2(aIn, aRegs);
+                nuint idx = (nuint)(uint)(rowOff + gx);
+                for (int c = 0; c < k; c++)
+                    aRegs[outIds[c]].StoreUnsafe(ref colRef, (nuint)(uint)(c * colTotal) + idx);
+                vLx = Avx.Add(vLx, vStep8);
             }
+        }
+        else if (Vector.IsHardwareAccelerated && gridSide >= VectorOps2.Count)
+        {
+            int lanes = VectorOps2.Count;
+            Vector<float>[] vRegs = SamplerThreadScratch.GetSimd(nodeCount);
+            Span<Vector<float>> vIn = stackalloc Vector<float>[2];
+            vIn[1] = VectorOps2.F(lz);
+            Vector<float> vLx = VectorOps2.Ramp(0f, colStep);
+            Vector<float> vStepLanes = VectorOps2.F(lanes * colStep);
 
-            if (gx < gridSide)
+            for (; gx + lanes <= gridSide; gx += lanes)
             {
-                Span<float> sRegs = stackalloc float[nodeCount];
-                Span<float> sIn = stackalloc float[2];
-                sIn[1] = lz;
-                for (; gx < gridSide; gx++)
-                {
-                    sIn[0] = gx * colStep;
-                    colCtx.EvaluateGeneric<ScalarOps2, float, int>(sIn, sRegs);
-                    int baseIdx = (gx * gridSide + gz) * k;
-                    for (int c = 0; c < k; c++)
-                        colValues[baseIdx + c] = sRegs[outIds[c]];
-                }
+                vIn[0] = vLx;
+                colCtx.EvaluateGeneric<VectorOps2, Vector<float>, Vector<int>>(vIn, vRegs);
+                int idx = rowOff + gx;
+                for (int c = 0; c < k; c++)
+                    vRegs[outIds[c]].CopyTo(colValues, c * colTotal + idx);
+                vLx += vStepLanes;
             }
         }
 
-        // Only pay thread-pool barrier cost when the 2D column grid exceeds 128x128 (16,384 columns).
-        if (gridSide * gridSide >= 16_384 && Environment.ProcessorCount > 1)
-            Parallel.For(0, gridSide, EvalRow);
-        else
-            for (int gz = 0; gz < gridSide; gz++) EvalRow(gz);
+        if (gx < gridSide)
+            EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, gx);
     }
 
-    private sealed class ColumnIntervalPyramid : IDisposable
+    [InlineArray(10)]
+    private struct Int10
     {
-        private readonly FloatInterval[][] _mips;
-        private readonly int[] _mipSides;
+        private int _e0;
+    }
+
+    // Zero-allocation planar 2D min/max interval pyramid:
+    // Mip 0 directly aliases planar X-contiguous colValues[c * colTotal + gz * gridSide + gx];
+    // Mips 1..N live in one single rented float[] slab [mipOff + (2*c)*cells .. min, +(2*c+1)*cells .. max].
+    private readonly struct ColumnIntervalPyramid : IDisposable
+    {
+        private readonly float[] _baseCols;
+        private readonly float[]? _mipSlab;
+        private readonly Int10 _mipSides;
+        private readonly Int10 _mipOffsets;
         private readonly int _baseShift;
         private readonly int _k;
 
-        public ColumnIntervalPyramid(float[] baseCols, int gridSide, int minLeafShift, int maxLevels, int k)
+        public unsafe ColumnIntervalPyramid(float[] baseCols, int gridSide, int minLeafShift, int maxLevels, int k)
         {
+            _baseCols = baseCols;
             _baseShift = minLeafShift;
             _k = k;
             int mipCount = (maxLevels - minLeafShift) + 1;
-            _mips = new FloatInterval[mipCount][];
-            _mipSides = new int[mipCount];
 
-            _mipSides[0] = gridSide;
-            var mip0 = ArrayPool<FloatInterval>.Shared.Rent(gridSide * gridSide * k);
-            _mips[0] = mip0;
-            int total0 = gridSide * gridSide * k;
-            for (int i = 0; i < total0; i++)
-            {
-                float v = baseCols[i];
-                mip0[i] = new FloatInterval(v, v);
-            }
+            Int10 sides = default;
+            Int10 offsets = default;
+            sides[0] = gridSide;
+            offsets[0] = 0;
 
+            int totalSlabFloats = 0;
             for (int m = 1; m < mipCount; m++)
             {
-                int prevSide = _mipSides[m - 1];
-                int curSide = Math.Max(1, prevSide >> 1);
-                _mipSides[m] = curSide;
-                var prev = _mips[m - 1];
-                var cur = ArrayPool<FloatInterval>.Shared.Rent(curSide * curSide * k);
-                _mips[m] = cur;
+                int curSide = Math.Max(1, sides[m - 1] >> 1);
+                sides[m] = curSide;
+                offsets[m] = totalSlabFloats;
+                totalSlabFloats += 2 * k * curSide * curSide;
+            }
 
-                for (int x = 0; x < curSide; x++)
+            _mipSides = sides;
+            _mipOffsets = offsets;
+
+            if (totalSlabFloats == 0)
+            {
+                _mipSlab = null;
+                return;
+            }
+
+            float[] slab = ArrayPool<float>.Shared.Rent(totalSlabFloats);
+            _mipSlab = slab;
+
+            fixed (float* basePtr = baseCols)
+            fixed (float* slabPtr = slab)
+            {
+                for (int m = 1; m < mipCount; m++)
                 {
-                    int px0 = x * 2;
-                    int px1 = Math.Min(prevSide - 1, px0 + 1);
-                    for (int z = 0; z < curSide; z++)
-                    {
-                        int pz0 = z * 2;
-                        int pz1 = Math.Min(prevSide - 1, pz0 + 1);
-                        int dstBase = (x * curSide + z) * k;
-                        int s00 = (px0 * prevSide + pz0) * k;
-                        int s10 = (px1 * prevSide + pz0) * k;
-                        int s01 = (px0 * prevSide + pz1) * k;
-                        int s11 = (px1 * prevSide + pz1) * k;
+                    int prevSide = sides[m - 1];
+                    int curSide = sides[m];
+                    int prevCells = prevSide * prevSide;
+                    int curCells = curSide * curSide;
+                    int curOff = offsets[m];
+                    bool fromBase = m == 1;
+                    int prevOff = fromBase ? 0 : offsets[m - 1];
 
-                        for (int c = 0; c < k; c++)
+                    for (int c = 0; c < k; c++)
+                    {
+                        float* dstMin = slabPtr + curOff + (2 * c) * curCells;
+                        float* dstMax = slabPtr + curOff + (2 * c + 1) * curCells;
+
+                        if (fromBase)
                         {
-                            float lo = MathF.Min(MathF.Min(prev[s00 + c].Min, prev[s10 + c].Min),
-                                                 MathF.Min(prev[s01 + c].Min, prev[s11 + c].Min));
-                            float hi = MathF.Max(MathF.Max(prev[s00 + c].Max, prev[s10 + c].Max),
-                                                 MathF.Max(prev[s01 + c].Max, prev[s11 + c].Max));
-                            cur[dstBase + c] = new FloatInterval(lo, hi);
+                            float* src = basePtr + c * prevCells;
+                            ReduceMipFromBase(src, dstMin, dstMax, prevSide, curSide);
+                        }
+                        else
+                        {
+                            float* srcMin = slabPtr + prevOff + (2 * c) * prevCells;
+                            float* srcMax = slabPtr + prevOff + (2 * c + 1) * prevCells;
+                            ReduceMipFromMinMax(srcMin, srcMax, dstMin, dstMax, prevSide, curSide);
                         }
                     }
                 }
@@ -570,87 +811,267 @@ public static class Voxtree64Compiler
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void ReduceMipFromBase(float* src, float* dstMin, float* dstMax, int prevSide, int curSide)
+        {
+            if (Avx2.IsSupported && curSide >= 8 && prevSide == (curSide << 1))
+            {
+                for (int z = 0; z < curSide; z++)
+                {
+                    float* r0 = src + (z << 1) * prevSide;
+                    float* r1 = r0 + prevSide;
+                    float* dMin = dstMin + z * curSide;
+                    float* dMax = dstMax + z * curSide;
+                    for (int x = 0; x < curSide; x += 8)
+                    {
+                        int px = x << 1;
+                        Vector256<float> a0 = Avx.LoadVector256(r0 + px);
+                        Vector256<float> a1 = Avx.LoadVector256(r0 + px + 8);
+                        Vector256<float> b0 = Avx.LoadVector256(r1 + px);
+                        Vector256<float> b1 = Avx.LoadVector256(r1 + px + 8);
+
+                        Vector256<float> lo0 = Avx.Min(a0, b0);
+                        Vector256<float> lo1 = Avx.Min(a1, b1);
+                        Vector256<float> minRaw = Avx.Min(Avx.Shuffle(lo0, lo1, 0x88), Avx.Shuffle(lo0, lo1, 0xDD));
+                        Avx.Store(dMin + x, Avx2.Permute4x64(minRaw.AsDouble(), 0xD8).AsSingle());
+
+                        Vector256<float> hi0 = Avx.Max(a0, b0);
+                        Vector256<float> hi1 = Avx.Max(a1, b1);
+                        Vector256<float> maxRaw = Avx.Max(Avx.Shuffle(hi0, hi1, 0x88), Avx.Shuffle(hi0, hi1, 0xDD));
+                        Avx.Store(dMax + x, Avx2.Permute4x64(maxRaw.AsDouble(), 0xD8).AsSingle());
+                    }
+                }
+                return;
+            }
+
+            for (int z = 0; z < curSide; z++)
+            {
+                int pz0 = z << 1;
+                int pz1 = Math.Min(prevSide - 1, pz0 + 1);
+                float* r0 = src + pz0 * prevSide;
+                float* r1 = src + pz1 * prevSide;
+                float* dMin = dstMin + z * curSide;
+                float* dMax = dstMax + z * curSide;
+                for (int x = 0; x < curSide; x++)
+                {
+                    int px0 = x << 1;
+                    int px1 = Math.Min(prevSide - 1, px0 + 1);
+                    float v00 = r0[px0], v10 = r0[px1], v01 = r1[px0], v11 = r1[px1];
+                    dMin[x] = MathF.Min(MathF.Min(v00, v10), MathF.Min(v01, v11));
+                    dMax[x] = MathF.Max(MathF.Max(v00, v10), MathF.Max(v01, v11));
+                }
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void ReduceMipFromMinMax(
+            float* srcMin, float* srcMax, float* dstMin, float* dstMax, int prevSide, int curSide)
+        {
+            if (Avx2.IsSupported && curSide >= 8 && prevSide == (curSide << 1))
+            {
+                for (int z = 0; z < curSide; z++)
+                {
+                    int row0 = (z << 1) * prevSide;
+                    float* r0Min = srcMin + row0;
+                    float* r1Min = r0Min + prevSide;
+                    float* r0Max = srcMax + row0;
+                    float* r1Max = r0Max + prevSide;
+                    float* dMin = dstMin + z * curSide;
+                    float* dMax = dstMax + z * curSide;
+                    for (int x = 0; x < curSide; x += 8)
+                    {
+                        int px = x << 1;
+                        Vector256<float> lo0 = Avx.Min(Avx.LoadVector256(r0Min + px), Avx.LoadVector256(r1Min + px));
+                        Vector256<float> lo1 = Avx.Min(Avx.LoadVector256(r0Min + px + 8), Avx.LoadVector256(r1Min + px + 8));
+                        Vector256<float> minRaw = Avx.Min(Avx.Shuffle(lo0, lo1, 0x88), Avx.Shuffle(lo0, lo1, 0xDD));
+                        Avx.Store(dMin + x, Avx2.Permute4x64(minRaw.AsDouble(), 0xD8).AsSingle());
+
+                        Vector256<float> hi0 = Avx.Max(Avx.LoadVector256(r0Max + px), Avx.LoadVector256(r1Max + px));
+                        Vector256<float> hi1 = Avx.Max(Avx.LoadVector256(r0Max + px + 8), Avx.LoadVector256(r1Max + px + 8));
+                        Vector256<float> maxRaw = Avx.Max(Avx.Shuffle(hi0, hi1, 0x88), Avx.Shuffle(hi0, hi1, 0xDD));
+                        Avx.Store(dMax + x, Avx2.Permute4x64(maxRaw.AsDouble(), 0xD8).AsSingle());
+                    }
+                }
+                return;
+            }
+
+            for (int z = 0; z < curSide; z++)
+            {
+                int pz0 = z << 1;
+                int pz1 = Math.Min(prevSide - 1, pz0 + 1);
+                float* r0Min = srcMin + pz0 * prevSide;
+                float* r1Min = srcMin + pz1 * prevSide;
+                float* r0Max = srcMax + pz0 * prevSide;
+                float* r1Max = srcMax + pz1 * prevSide;
+                float* dMin = dstMin + z * curSide;
+                float* dMax = dstMax + z * curSide;
+                for (int x = 0; x < curSide; x++)
+                {
+                    int px0 = x << 1;
+                    int px1 = Math.Min(prevSide - 1, px0 + 1);
+                    dMin[x] = MathF.Min(MathF.Min(r0Min[px0], r0Min[px1]), MathF.Min(r1Min[px0], r1Min[px1]));
+                    dMax[x] = MathF.Max(MathF.Max(r0Max[px0], r0Max[px1]), MathF.Max(r1Max[px0], r1Max[px1]));
+                }
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void GetColumnIntervals(int voxelX, int voxelZ, int childShift, Span<FloatInterval> dst)
         {
-            int mip = Math.Max(0, childShift - _baseShift);
+            int mip = childShift - _baseShift;
+            if (mip < 0) mip = 0;
+            int shift = childShift > _baseShift ? childShift : _baseShift;
             int side = _mipSides[mip];
-            int gx = voxelX >> Math.Max(_baseShift, childShift);
-            int gz = voxelZ >> Math.Max(_baseShift, childShift);
-            int baseIdx = (gx * side + gz) * _k;
-            var arr = _mips[mip];
-            for (int c = 0; c < _k; c++)
-                dst[c] = arr[baseIdx + c];
+            int cells = side * side;
+            int cellIdx = (voxelZ >> shift) * side + (voxelX >> shift);
+            int k = _k;
+
+            if (mip == 0)
+            {
+                ref float bRef = ref MemoryMarshal.GetArrayDataReference(_baseCols);
+                for (int c = 0; c < k; c++)
+                {
+                    float v = Unsafe.Add(ref bRef, (nuint)(uint)(c * cells + cellIdx));
+                    dst[c] = new FloatInterval(v, v);
+                }
+                return;
+            }
+
+            ref float sRef = ref MemoryMarshal.GetArrayDataReference(_mipSlab!);
+            int mipOff = _mipOffsets[mip];
+            for (int c = 0; c < k; c++)
+            {
+                int planeBase = mipOff + (c << 1) * cells + cellIdx;
+                float lo = Unsafe.Add(ref sRef, (nuint)(uint)planeBase);
+                float hi = Unsafe.Add(ref sRef, (nuint)(uint)(planeBase + cells));
+                dst[c] = new FloatInterval(lo, hi);
+            }
         }
 
         public void Dispose()
         {
-            for (int i = 0; i < _mips.Length; i++)
-            {
-                if (_mips[i] is not null)
-                {
-                    ArrayPool<FloatInterval>.Shared.Return(_mips[i]);
-                    _mips[i] = null!;
-                }
-            }
+            if (_mipSlab is not null)
+                ArrayPool<float>.Shared.Return(_mipSlab);
         }
     }
 
-    private struct VolumeTopDownSampler : ITree64Sampler<ushort>
+    private sealed class VolumeSamplerState
     {
-        private readonly CompiledGraph2 _graph;
-        private readonly CompiledGraph2.ChunkGraphContext _ctx;
-        private readonly float _step;
-        private readonly int _minLeafShift;
-        private readonly int _offsetVx, _offsetVy, _offsetVz;
-        private readonly Vector256<float>[] _avxRegs;
-        private readonly Vector<float>[] _simdRegs;
-        private readonly float[] _scalarRegs;
-        private readonly FloatInterval[] _intervalRegs;
+        [ThreadStatic] private static VolumeSamplerState? t_cached;
+        public bool InUse;
+        public CompiledGraph2 Graph = null!;
+        public CompiledGraph2.ChunkGraphContext Ctx = null!;
+        public float Step;
+        public int RootLevels;
+        public int MinLeafShift;
 
-        public VolumeTopDownSampler(
-            CompiledGraph2 graph,
-            CompiledGraph2.ChunkGraphContext ctx,
-            float step, int minLeafShift,
-            int offsetVx, int offsetVy, int offsetVz)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static VolumeSamplerState Acquire(
+            CompiledGraph2 graph, CompiledGraph2.ChunkGraphContext ctx,
+            float step, int rootLevels, int minLeafShift, out bool ownsCached)
         {
-            _graph = graph;
-            _ctx = ctx;
-            _step = step;
-            _minLeafShift = minLeafShift;
-            _offsetVx = offsetVx;
-            _offsetVy = offsetVy;
-            _offsetVz = offsetVz;
-            int n = graph.Nodes.Count;
-            _avxRegs = Avx2Kernels2.IsSupported ? new Vector256<float>[n] : Array.Empty<Vector256<float>>();
-            _simdRegs = !Avx2Kernels2.IsSupported ? new Vector<float>[n] : Array.Empty<Vector<float>>();
-            _scalarRegs = new float[n];
-            _intervalRegs = new FloatInterval[n];
+            var s = t_cached ??= new VolumeSamplerState();
+            if (!s.InUse)
+            {
+                s.InUse = true;
+                ownsCached = true;
+            }
+            else
+            {
+                s = new VolumeSamplerState();
+                ownsCached = false;
+            }
+            s.Graph = graph;
+            s.Ctx = ctx;
+            s.Step = step;
+            s.RootLevels = rootLevels;
+            s.MinLeafShift = minLeafShift;
+            return s;
         }
 
-        public void ClassifyNode(
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Release(VolumeSamplerState s, bool ownsCached)
+        {
+            s.Graph = null!;
+            s.Ctx = null!;
+            if (ownsCached)
+                s.InUse = false;
+        }
+    }
+
+    private readonly struct VolumeTopDownSampler : ITree64FastSampler<ushort>
+    {
+        private readonly VolumeSamplerState _s;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public VolumeTopDownSampler(VolumeSamplerState state) => _s = state;
+
+        [SkipLocalsInit]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Tree64SubcubeClassification TryClassifySubcube(int x, int y, int z, int shift, out ushort uniformValue)
+        {
+            var s = _s;
+            // Parent ClassifyNodeCompact already interval-checked every subdivided child; only run O(1) collapse at the root.
+            if (shift != s.RootLevels)
+            {
+                uniformValue = 0;
+                return Tree64SubcubeClassification.Mixed;
+            }
+
+            int n = s.Graph.Nodes.Count;
+            Span<FloatInterval> intervalRegs = n <= 64
+                ? stackalloc FloatInterval[n]
+                : SamplerThreadScratch.GetIntervals(n);
+            Span<FloatInterval> localIn = stackalloc FloatInterval[3];
+            float extent = MathF.Max(0f, ((1 << shift) - 1) * s.Step);
+            localIn[0] = new FloatInterval(0f, extent);
+            localIn[1] = new FloatInterval(0f, extent);
+            localIn[2] = new FloatInterval(0f, extent);
+
+            s.Ctx.EvaluateIntervalsCore(localIn, intervalRegs);
+            FloatInterval matRange = intervalRegs[s.Graph.Outputs[0]];
+
+            int minMat = ClampMaterial(matRange.Min);
+            int maxMat = ClampMaterial(matRange.Max);
+            if (minMat == maxMat && matRange.Max - matRange.Min < 0.5f)
+            {
+                uniformValue = (ushort)minMat;
+                return minMat == 0 ? Tree64SubcubeClassification.Empty : Tree64SubcubeClassification.Uniform;
+            }
+
+            uniformValue = 0;
+            return Tree64SubcubeClassification.Mixed;
+        }
+
+        [SkipLocalsInit]
+        public void ClassifyNodeCompact(
             int parentX, int parentY, int parentZ,
             int childShift, ulong activeSlotsMask,
-            out ulong subdivideMask, out ulong leafMask, Span<ushort> slotValues)
+            out ulong subdivideMask, out ulong leafMask, Span<ushort> compactedLeafValues)
         {
-            parentX += _offsetVx;
-            parentY += _offsetVy;
-            parentZ += _offsetVz;
-
+            var s = _s;
             subdivideMask = 0;
             leafMask = 0;
             int blockVoxels = 1 << childShift;
-            int outNode = _graph.Outputs[0];
 
-            if (childShift <= _minLeafShift || childShift == 0)
+            if (childShift <= s.MinLeafShift || childShift == 0)
             {
-                EvaluateLeafSlotsSimd(parentX, parentY, parentZ, blockVoxels, activeSlotsMask, out leafMask, slotValues);
+                EvaluateLeafSlotsSimd(s, parentX, parentY, parentZ, blockVoxels, activeSlotsMask, out leafMask, compactedLeafValues);
                 return;
             }
 
+            int n = s.Graph.Nodes.Count;
+            int outNode = s.Graph.Outputs[0];
+            float step = s.Step;
+            var ctx = s.Ctx;
+            Span<FloatInterval> intervalRegs = n <= 64
+                ? stackalloc FloatInterval[n]
+                : SamplerThreadScratch.GetIntervals(n);
             Span<FloatInterval> localIn = stackalloc FloatInterval[3];
-            float extent = MathF.Max(0f, (blockVoxels - 1) * _step);
+            float extent = MathF.Max(0f, (blockVoxels - 1) * step);
+            int leafOut = 0;
+
             ulong rem = activeSlotsMask;
-            while (rem != 0)
+            while (rem != 0UL)
             {
                 int b = BitOperations.TrailingZeroCount(rem);
                 rem &= rem - 1UL;
@@ -659,15 +1080,15 @@ public static class Voxtree64Compiler
                 int vy = parentY + ((b >> 2) & 3) * blockVoxels;
                 int vz = parentZ + (b & 3) * blockVoxels;
 
-                float lx0 = vx * _step;
-                float ly0 = vy * _step;
-                float lz0 = vz * _step;
+                float lx0 = vx * step;
+                float ly0 = vy * step;
+                float lz0 = vz * step;
                 localIn[0] = new FloatInterval(lx0, lx0 + extent);
                 localIn[1] = new FloatInterval(ly0, ly0 + extent);
                 localIn[2] = new FloatInterval(lz0, lz0 + extent);
 
-                _ctx.EvaluateIntervalsCore(localIn, _intervalRegs);
-                FloatInterval matRange = _intervalRegs[outNode];
+                ctx.EvaluateIntervalsCore(localIn, intervalRegs);
+                FloatInterval matRange = intervalRegs[outNode];
 
                 int minMat = ClampMaterial(matRange.Min);
                 int maxMat = ClampMaterial(matRange.Max);
@@ -676,7 +1097,7 @@ public static class Voxtree64Compiler
                     if (minMat != 0)
                     {
                         leafMask |= 1UL << b;
-                        slotValues[b] = (ushort)minMat;
+                        compactedLeafValues[leafOut++] = (ushort)minMat;
                     }
                 }
                 else
@@ -686,66 +1107,77 @@ public static class Voxtree64Compiler
             }
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private void EvaluateLeafSlotsSimd(
+        [SkipLocalsInit]
+        private static unsafe void EvaluateLeafSlotsSimd(
+            VolumeSamplerState s,
             int parentX, int parentY, int parentZ, int blockVoxels,
-            ulong activeSlotsMask, out ulong leafMask, Span<ushort> slotValues)
+            ulong activeSlotsMask, out ulong leafMask, Span<ushort> compactedLeafValues)
+        {
+            if (Avx2Kernels2.IsSupported && Sse41.IsSupported && activeSlotsMask == ulong.MaxValue && s.Ctx.HasCompiledPointsKernel)
+            {
+                float step = s.Step;
+                float half = (blockVoxels - 1) * 0.5f * step;
+                float* inBuf = stackalloc float[3 * 64];
+                float* outBuf = stackalloc float[64];
+                FillLeafCoords64Avx2(inBuf, inBuf + 64, inBuf + 128, parentX, parentY, parentZ, blockVoxels, step, half);
+                float** inPtrs = stackalloc float*[3] { inBuf, inBuf + 64, inBuf + 128 };
+                s.Ctx.EvaluateCompiledPointsAvx2(inPtrs, outBuf, 8);
+                leafMask = CompactMaterials64Avx2(outBuf, compactedLeafValues);
+                return;
+            }
+
+            EvaluateLeafSlotsFallback(s, parentX, parentY, parentZ, blockVoxels, activeSlotsMask, out leafMask, compactedLeafValues);
+        }
+
+        [SkipLocalsInit]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe void EvaluateLeafSlotsFallback(
+            VolumeSamplerState s,
+            int parentX, int parentY, int parentZ, int blockVoxels,
+            ulong activeSlotsMask, out ulong leafMask, Span<ushort> compactedLeafValues)
         {
             leafMask = 0;
-            float half = (blockVoxels - 1) * 0.5f * _step;
-            int outNode = _graph.Outputs[0];
+            float step = s.Step;
+            float half = (blockVoxels - 1) * 0.5f * step;
+            int n = s.Graph.Nodes.Count;
+            int outNode = s.Graph.Outputs[0];
+            var ctx = s.Ctx;
+            int leafOut = 0;
 
-            if (Avx2Kernels2.IsSupported && activeSlotsMask == ulong.MaxValue)
+            if (Avx2Kernels2.IsSupported && Sse41.IsSupported && activeSlotsMask == ulong.MaxValue)
             {
-                Span<float> xs = stackalloc float[64];
-                Span<float> ys = stackalloc float[64];
-                Span<float> zs = stackalloc float[64];
-                for (int b = 0; b < 64; b++)
-                {
-                    xs[b] = (parentX + ((b >> 4) & 3) * blockVoxels) * _step + half;
-                    ys[b] = (parentY + ((b >> 2) & 3) * blockVoxels) * _step + half;
-                    zs[b] = (parentZ + (b & 3) * blockVoxels) * _step + half;
-                }
+                Span<Vector256<float>> avxRegs = n <= 48
+                    ? stackalloc Vector256<float>[n]
+                    : SamplerThreadScratch.GetAvx(n);
+                float* inBuf = stackalloc float[3 * 64];
+                float* outBuf = stackalloc float[64];
+                FillLeafCoords64Avx2(inBuf, inBuf + 64, inBuf + 128, parentX, parentY, parentZ, blockVoxels, step, half);
 
-                ref float xsRef = ref MemoryMarshal.GetReference(xs);
-                ref float ysRef = ref MemoryMarshal.GetReference(ys);
-                ref float zsRef = ref MemoryMarshal.GetReference(zs);
                 Span<Vector256<float>> aIn = stackalloc Vector256<float>[3];
-                Span<float> outLanes = stackalloc float[8];
-                ref float outRef = ref MemoryMarshal.GetReference(outLanes);
-
                 for (int baseB = 0; baseB < 64; baseB += 8)
                 {
-                    aIn[0] = Vector256.LoadUnsafe(ref xsRef, (nuint)baseB);
-                    aIn[1] = Vector256.LoadUnsafe(ref ysRef, (nuint)baseB);
-                    aIn[2] = Vector256.LoadUnsafe(ref zsRef, (nuint)baseB);
-                    _ctx.EvaluateAvx2(aIn, _avxRegs);
-                    Vector256.StoreUnsafe(_avxRegs[outNode], ref outRef);
-                    for (int l = 0; l < 8; l++)
-                    {
-                        ushort mat = (ushort)ClampMaterial(outLanes[l]);
-                        if (mat != 0)
-                        {
-                            int slot = baseB + l;
-                            leafMask |= 1UL << slot;
-                            slotValues[slot] = mat;
-                        }
-                    }
+                    aIn[0] = Avx.LoadVector256(inBuf + baseB);
+                    aIn[1] = Avx.LoadVector256(inBuf + 64 + baseB);
+                    aIn[2] = Avx.LoadVector256(inBuf + 128 + baseB);
+                    ctx.EvaluateAvx2(aIn, avxRegs);
+                    Avx.Store(outBuf + baseB, avxRegs[outNode]);
                 }
+                leafMask = CompactMaterials64Avx2(outBuf, compactedLeafValues);
                 return;
             }
 
             int lanes = VectorOps2.Count;
             if (Vector.IsHardwareAccelerated && activeSlotsMask == ulong.MaxValue && lanes is 4 or 8 or 16)
             {
+                Vector<float>[] simdRegs = SamplerThreadScratch.GetSimd(n);
                 Span<float> xs = stackalloc float[64];
                 Span<float> ys = stackalloc float[64];
                 Span<float> zs = stackalloc float[64];
                 for (int b = 0; b < 64; b++)
                 {
-                    xs[b] = (parentX + ((b >> 4) & 3) * blockVoxels) * _step + half;
-                    ys[b] = (parentY + ((b >> 2) & 3) * blockVoxels) * _step + half;
-                    zs[b] = (parentZ + (b & 3) * blockVoxels) * _step + half;
+                    xs[b] = (parentX + ((b >> 4) & 3) * blockVoxels) * step + half;
+                    ys[b] = (parentY + ((b >> 2) & 3) * blockVoxels) * step + half;
+                    zs[b] = (parentZ + (b & 3) * blockVoxels) * step + half;
                 }
 
                 Span<Vector<float>> vIn = stackalloc Vector<float>[3];
@@ -755,111 +1187,184 @@ public static class Voxtree64Compiler
                     vIn[0] = new Vector<float>(xs.Slice(baseB, lanes));
                     vIn[1] = new Vector<float>(ys.Slice(baseB, lanes));
                     vIn[2] = new Vector<float>(zs.Slice(baseB, lanes));
-                    _ctx.EvaluateGeneric<VectorOps2, Vector<float>, Vector<int>>(vIn, _simdRegs);
-                    _simdRegs[outNode].CopyTo(outLanes);
+                    ctx.EvaluateGeneric<VectorOps2, Vector<float>, Vector<int>>(vIn, simdRegs);
+                    simdRegs[outNode].CopyTo(outLanes);
                     for (int l = 0; l < lanes; l++)
                     {
                         ushort mat = (ushort)ClampMaterial(outLanes[l]);
                         if (mat != 0)
                         {
-                            int slot = baseB + l;
-                            leafMask |= 1UL << slot;
-                            slotValues[slot] = mat;
+                            leafMask |= 1UL << (baseB + l);
+                            compactedLeafValues[leafOut++] = mat;
                         }
                     }
                 }
                 return;
             }
 
+            Span<float> scalarRegs = n <= 64
+                ? stackalloc float[n]
+                : SamplerThreadScratch.GetScalar(n);
             Span<float> sIn = stackalloc float[3];
             ulong rem = activeSlotsMask;
-            while (rem != 0)
+            while (rem != 0UL)
             {
                 int b = BitOperations.TrailingZeroCount(rem);
                 rem &= rem - 1UL;
-                sIn[0] = (parentX + ((b >> 4) & 3) * blockVoxels) * _step + half;
-                sIn[1] = (parentY + ((b >> 2) & 3) * blockVoxels) * _step + half;
-                sIn[2] = (parentZ + (b & 3) * blockVoxels) * _step + half;
-                _ctx.EvaluateGeneric<ScalarOps2, float, int>(sIn, _scalarRegs);
-                ushort mat = (ushort)ClampMaterial(_scalarRegs[outNode]);
+                sIn[0] = (parentX + ((b >> 4) & 3) * blockVoxels) * step + half;
+                sIn[1] = (parentY + ((b >> 2) & 3) * blockVoxels) * step + half;
+                sIn[2] = (parentZ + (b & 3) * blockVoxels) * step + half;
+                ctx.EvaluateGeneric<ScalarOps2, float, int>(sIn, scalarRegs);
+                ushort mat = (ushort)ClampMaterial(scalarRegs[outNode]);
                 if (mat != 0)
                 {
                     leafMask |= 1UL << b;
-                    slotValues[b] = mat;
+                    compactedLeafValues[leafOut++] = mat;
                 }
             }
         }
     }
 
-    private struct StagedTerrainTopDownSampler : ITree64Sampler<ushort>
+    private sealed class StagedTerrainSamplerState
     {
-        private readonly CompiledGraph2 _voxelGraph;
-        private readonly CompiledGraph2.ChunkGraphContext _voxCtx;
-        private readonly ColumnIntervalPyramid _pyramid;
-        private readonly float[] _colValues;
-        private readonly int _gridSide;
-        private readonly int _minLeafShift;
-        private readonly int _k;
-        private readonly float _step;
-        private readonly int _offsetVx, _offsetVy, _offsetVz;
-        private readonly Vector256<float>[] _avxRegs;
-        private readonly Vector<float>[] _simdRegs;
-        private readonly float[] _scalarRegs;
-        private readonly FloatInterval[] _intervalRegs;
+        [ThreadStatic] private static StagedTerrainSamplerState? t_cached;
+        public bool InUse;
+        public CompiledGraph2 VoxelGraph = null!;
+        public CompiledGraph2.ChunkGraphContext VoxCtx = null!;
+        public ColumnIntervalPyramid Pyramid;
+        public float[] ColValues = null!;
+        public int GridSide;
+        public int RootLevels;
+        public int MinLeafShift;
+        public int K;
+        public float Step;
 
-        public StagedTerrainTopDownSampler(
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static StagedTerrainSamplerState Acquire(
             CompiledGraph2 voxelGraph,
             CompiledGraph2.ChunkGraphContext voxCtx,
-            ColumnIntervalPyramid pyramid,
+            in ColumnIntervalPyramid pyramid,
             float[] colValues,
             int gridSide,
+            int rootLevels,
             int minLeafShift,
             int k,
             float step,
-            int offsetVx, int offsetVy, int offsetVz)
+            out bool ownsCached)
         {
-            _voxelGraph = voxelGraph;
-            _voxCtx = voxCtx;
-            _pyramid = pyramid;
-            _colValues = colValues;
-            _gridSide = gridSide;
-            _minLeafShift = minLeafShift;
-            _k = k;
-            _step = step;
-            _offsetVx = offsetVx;
-            _offsetVy = offsetVy;
-            _offsetVz = offsetVz;
-            int n = voxelGraph.Nodes.Count;
-            _avxRegs = Avx2Kernels2.IsSupported ? new Vector256<float>[n] : Array.Empty<Vector256<float>>();
-            _simdRegs = !Avx2Kernels2.IsSupported ? new Vector<float>[n] : Array.Empty<Vector<float>>();
-            _scalarRegs = new float[n];
-            _intervalRegs = new FloatInterval[n];
+            var s = t_cached ??= new StagedTerrainSamplerState();
+            if (!s.InUse)
+            {
+                s.InUse = true;
+                ownsCached = true;
+            }
+            else
+            {
+                s = new StagedTerrainSamplerState();
+                ownsCached = false;
+            }
+            s.VoxelGraph = voxelGraph;
+            s.VoxCtx = voxCtx;
+            s.Pyramid = pyramid;
+            s.ColValues = colValues;
+            s.GridSide = gridSide;
+            s.RootLevels = rootLevels;
+            s.MinLeafShift = minLeafShift;
+            s.K = k;
+            s.Step = step;
+            return s;
         }
 
-        public void ClassifyNode(
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Release(StagedTerrainSamplerState s, bool ownsCached)
+        {
+            s.VoxelGraph = null!;
+            s.VoxCtx = null!;
+            s.Pyramid = default;
+            s.ColValues = null!;
+            if (ownsCached)
+                s.InUse = false;
+        }
+    }
+
+    // 8-byte single-register handle (JIT-06): eliminates 152-byte BulkMoveWithWriteBarrier copies in parallel workers!
+    private readonly struct StagedTerrainTopDownSampler : ITree64FastSampler<ushort>
+    {
+        private readonly StagedTerrainSamplerState _s;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public StagedTerrainTopDownSampler(StagedTerrainSamplerState state) => _s = state;
+
+        [SkipLocalsInit]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Tree64SubcubeClassification TryClassifySubcube(int x, int y, int z, int shift, out ushort uniformValue)
+        {
+            var s = _s;
+            // Parent ClassifyNodeCompact already interval-checked every subdivided child; only run O(1) collapse at the root.
+            if (shift != s.RootLevels)
+            {
+                uniformValue = 0;
+                return Tree64SubcubeClassification.Mixed;
+            }
+
+            int n = s.VoxelGraph.Nodes.Count;
+            int k = s.K;
+            Span<FloatInterval> intervalRegs = n <= 64
+                ? stackalloc FloatInterval[n]
+                : SamplerThreadScratch.GetIntervals(n);
+            Span<FloatInterval> localIn = stackalloc FloatInterval[3 + k];
+            float extent = MathF.Max(0f, ((1 << shift) - 1) * s.Step);
+            localIn[0] = new FloatInterval(0f, extent);
+            localIn[1] = new FloatInterval(0f, extent);
+            localIn[2] = new FloatInterval(0f, extent);
+            s.Pyramid.GetColumnIntervals(0, 0, shift, localIn.Slice(3, k));
+
+            s.VoxCtx.EvaluateIntervalsCore(localIn, intervalRegs);
+            FloatInterval matRange = intervalRegs[s.VoxelGraph.Outputs[0]];
+
+            int minMat = ClampMaterial(matRange.Min);
+            int maxMat = ClampMaterial(matRange.Max);
+            if (minMat == maxMat && matRange.Max - matRange.Min < 0.5f)
+            {
+                uniformValue = (ushort)minMat;
+                return minMat == 0 ? Tree64SubcubeClassification.Empty : Tree64SubcubeClassification.Uniform;
+            }
+
+            uniformValue = 0;
+            return Tree64SubcubeClassification.Mixed;
+        }
+
+        [SkipLocalsInit]
+        public void ClassifyNodeCompact(
             int parentX, int parentY, int parentZ,
             int childShift, ulong activeSlotsMask,
-            out ulong subdivideMask, out ulong leafMask, Span<ushort> slotValues)
+            out ulong subdivideMask, out ulong leafMask, Span<ushort> compactedLeafValues)
         {
-            parentX += _offsetVx;
-            parentY += _offsetVy;
-            parentZ += _offsetVz;
-
+            var s = _s;
             subdivideMask = 0;
             leafMask = 0;
             int blockVoxels = 1 << childShift;
-            int outNode = _voxelGraph.Outputs[0];
 
-            if (childShift <= _minLeafShift || childShift == 0)
+            if (childShift <= s.MinLeafShift || childShift == 0)
             {
-                EvaluateStagedLeafSimd(parentX, parentY, parentZ, blockVoxels, activeSlotsMask, out leafMask, slotValues);
+                EvaluateStagedLeafSimd(s, parentX, parentY, parentZ, blockVoxels, activeSlotsMask, out leafMask, compactedLeafValues);
                 return;
             }
 
-            Span<FloatInterval> localIn = stackalloc FloatInterval[3 + _k];
-            float extent = MathF.Max(0f, (blockVoxels - 1) * _step);
+            int n = s.VoxelGraph.Nodes.Count;
+            int outNode = s.VoxelGraph.Outputs[0];
+            int k = s.K;
+            float step = s.Step;
+            var voxCtx = s.VoxCtx;
+            Span<FloatInterval> intervalRegs = n <= 64
+                ? stackalloc FloatInterval[n]
+                : SamplerThreadScratch.GetIntervals(n);
+            Span<FloatInterval> localIn = stackalloc FloatInterval[3 + k];
+            float extent = MathF.Max(0f, (blockVoxels - 1) * step);
+            int leafOut = 0;
+
             ulong rem = activeSlotsMask;
-            while (rem != 0)
+            while (rem != 0UL)
             {
                 int b = BitOperations.TrailingZeroCount(rem);
                 rem &= rem - 1UL;
@@ -868,16 +1373,16 @@ public static class Voxtree64Compiler
                 int vy = parentY + ((b >> 2) & 3) * blockVoxels;
                 int vz = parentZ + (b & 3) * blockVoxels;
 
-                float lx0 = vx * _step;
-                float ly0 = vy * _step;
-                float lz0 = vz * _step;
+                float lx0 = vx * step;
+                float ly0 = vy * step;
+                float lz0 = vz * step;
                 localIn[0] = new FloatInterval(lx0, lx0 + extent);
                 localIn[1] = new FloatInterval(ly0, ly0 + extent);
                 localIn[2] = new FloatInterval(lz0, lz0 + extent);
-                _pyramid.GetColumnIntervals(vx, vz, childShift, localIn.Slice(3, _k));
+                s.Pyramid.GetColumnIntervals(vx, vz, childShift, localIn.Slice(3, k));
 
-                _voxCtx.EvaluateIntervalsCore(localIn, _intervalRegs);
-                FloatInterval matRange = _intervalRegs[outNode];
+                voxCtx.EvaluateIntervalsCore(localIn, intervalRegs);
+                FloatInterval matRange = intervalRegs[outNode];
 
                 int minMat = ClampMaterial(matRange.Min);
                 int maxMat = ClampMaterial(matRange.Max);
@@ -886,7 +1391,7 @@ public static class Voxtree64Compiler
                     if (minMat != 0)
                     {
                         leafMask |= 1UL << b;
-                        slotValues[b] = (ushort)minMat;
+                        compactedLeafValues[leafOut++] = (ushort)minMat;
                     }
                 }
                 else
@@ -896,128 +1401,245 @@ public static class Voxtree64Compiler
             }
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private void EvaluateStagedLeafSimd(
+        [SkipLocalsInit]
+        private static unsafe void EvaluateStagedLeafSimd(
+            StagedTerrainSamplerState s,
             int parentX, int parentY, int parentZ, int blockVoxels,
-            ulong activeSlotsMask, out ulong leafMask, Span<ushort> slotValues)
+            ulong activeSlotsMask, out ulong leafMask, Span<ushort> compactedLeafValues)
+        {
+            int chCount = 3 + s.K;
+            if (Avx2Kernels2.IsSupported && Sse41.IsSupported && activeSlotsMask == ulong.MaxValue
+                && s.VoxCtx.HasCompiledPointsKernel && chCount <= 8)
+            {
+                float step = s.Step;
+                float half = (blockVoxels - 1) * 0.5f * step;
+                // Constant-size stackalloc eliminates dynamic localloc stack-probe loops and rbp frame overhead (JIT-03b/MEM-02).
+                float* inBuf = stackalloc float[8 * 64];
+                float* outBuf = stackalloc float[64];
+                FillLeafCoords64Avx2(inBuf, inBuf + 64, inBuf + 128, parentX, parentY, parentZ, blockVoxels, step, half);
+                FillStagedColumns64Avx2(s, inBuf + 192, parentX, parentZ, blockVoxels);
+
+                float** inPtrs = stackalloc float*[8];
+                for (nuint ch = 0; ch < (nuint)(uint)chCount; ch++)
+                    inPtrs[ch] = inBuf + (ch << 6);
+
+                s.VoxCtx.EvaluateCompiledPointsAvx2(inPtrs, outBuf, 8);
+                leafMask = CompactMaterials64Avx2(outBuf, compactedLeafValues);
+                return;
+            }
+
+            EvaluateStagedLeafFallback(s, parentX, parentY, parentZ, blockVoxels, activeSlotsMask, out leafMask, compactedLeafValues);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void FillStagedColumns64Avx2(
+            StagedTerrainSamplerState s, float* colDstBase, int parentX, int parentZ, int blockVoxels)
+        {
+            int k = s.K;
+            int gridSide = s.GridSide;
+            int colTotal = gridSide * gridSide;
+            int shift = s.MinLeafShift;
+            ref float colRef = ref MemoryMarshal.GetArrayDataReference(s.ColValues);
+
+            if (blockVoxels == (1 << shift))
+            {
+                // Planar X-contiguous fast path: 4 contiguous Vector128 loads + 4x4 SSE transpose per channel!
+                int gx0 = parentX >> shift;
+                int gz0 = parentZ >> shift;
+                nuint row0 = (nuint)(uint)(gz0 * gridSide + gx0);
+                nuint row1 = row0 + (nuint)(uint)gridSide;
+                nuint row2 = row1 + (nuint)(uint)gridSide;
+                nuint row3 = row2 + (nuint)(uint)gridSide;
+
+                for (nuint c = 0; c < (nuint)(uint)k; c++)
+                {
+                    nuint planeOff = c * (nuint)(uint)colTotal;
+                    Vector128<float> r0 = Vector128.LoadUnsafe(ref colRef, planeOff + row0);
+                    Vector128<float> r1 = Vector128.LoadUnsafe(ref colRef, planeOff + row1);
+                    Vector128<float> r2 = Vector128.LoadUnsafe(ref colRef, planeOff + row2);
+                    Vector128<float> r3 = Vector128.LoadUnsafe(ref colRef, planeOff + row3);
+
+                    Vector128<float> t0 = Sse.UnpackLow(r0, r1);
+                    Vector128<float> t1 = Sse.UnpackHigh(r0, r1);
+                    Vector128<float> t2 = Sse.UnpackLow(r2, r3);
+                    Vector128<float> t3 = Sse.UnpackHigh(r2, r3);
+
+                    Vector128<float> c0 = Sse.Shuffle(t0, t2, 0x44);
+                    Vector128<float> c1 = Sse.Shuffle(t0, t2, 0xEE);
+                    Vector128<float> c2 = Sse.Shuffle(t1, t3, 0x44);
+                    Vector128<float> c3 = Sse.Shuffle(t1, t3, 0xEE);
+
+                    Vector256<float> v0 = Vector256.Create(c0, c0);
+                    Vector256<float> v1 = Vector256.Create(c1, c1);
+                    Vector256<float> v2 = Vector256.Create(c2, c2);
+                    Vector256<float> v3 = Vector256.Create(c3, c3);
+
+                    float* dst = colDstBase + (c << 6);
+                    Avx.Store(dst + 0, v0);  Avx.Store(dst + 8, v0);
+                    Avx.Store(dst + 16, v1); Avx.Store(dst + 24, v1);
+                    Avx.Store(dst + 32, v2); Avx.Store(dst + 40, v2);
+                    Avx.Store(dst + 48, v3); Avx.Store(dst + 56, v3);
+                }
+                return;
+            }
+
+            int gz0g = (parentZ >> shift) * gridSide;
+            int gz1g = ((parentZ + blockVoxels) >> shift) * gridSide;
+            int gz2g = ((parentZ + (blockVoxels << 1)) >> shift) * gridSide;
+            int gz3g = ((parentZ + blockVoxels * 3) >> shift) * gridSide;
+
+            for (int cx = 0; cx < 4; cx++)
+            {
+                int gx = (parentX + cx * blockVoxels) >> shift;
+                nuint i0 = (nuint)(uint)(gz0g + gx);
+                nuint i1 = (nuint)(uint)(gz1g + gx);
+                nuint i2 = (nuint)(uint)(gz2g + gx);
+                nuint i3 = (nuint)(uint)(gz3g + gx);
+                nuint dstOff = (nuint)(uint)(cx << 4);
+
+                for (nuint c = 0; c < (nuint)(uint)k; c++)
+                {
+                    nuint planeOff = c * (nuint)(uint)colTotal;
+                    Vector128<float> v4 = Vector128.Create(
+                        Unsafe.Add(ref colRef, planeOff + i0),
+                        Unsafe.Add(ref colRef, planeOff + i1),
+                        Unsafe.Add(ref colRef, planeOff + i2),
+                        Unsafe.Add(ref colRef, planeOff + i3));
+                    Vector256<float> v8 = Vector256.Create(v4, v4);
+                    float* dst = colDstBase + (c << 6) + dstOff;
+                    Avx.Store(dst, v8);
+                    Avx.Store(dst + 8, v8);
+                }
+            }
+        }
+
+        [SkipLocalsInit]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe void EvaluateStagedLeafFallback(
+            StagedTerrainSamplerState s,
+            int parentX, int parentY, int parentZ, int blockVoxels,
+            ulong activeSlotsMask, out ulong leafMask, Span<ushort> compactedLeafValues)
         {
             leafMask = 0;
-            float half = (blockVoxels - 1) * 0.5f * _step;
-            int outNode = _voxelGraph.Outputs[0];
+            float step = s.Step;
+            float half = (blockVoxels - 1) * 0.5f * step;
+            int n = s.VoxelGraph.Nodes.Count;
+            int outNode = s.VoxelGraph.Outputs[0];
+            int k = s.K;
+            int chCount = 3 + k;
+            int gridSide = s.GridSide;
+            int colTotal = gridSide * gridSide;
+            int minLeafShift = s.MinLeafShift;
+            var colValues = s.ColValues;
+            var voxCtx = s.VoxCtx;
+            int leafOut = 0;
 
-            if (Avx2Kernels2.IsSupported && activeSlotsMask == ulong.MaxValue)
+            if (Avx2Kernels2.IsSupported && Sse41.IsSupported && activeSlotsMask == ulong.MaxValue)
             {
-                Span<float> inCols = stackalloc float[(3 + _k) * 64];
-                for (int b = 0; b < 64; b++)
+                float[] inArr = SamplerThreadScratch.GetLeafInputs(chCount * 64);
+                float* outBuf = stackalloc float[64];
+                fixed (float* inBuf = inArr)
                 {
-                    int vx = parentX + ((b >> 4) & 3) * blockVoxels;
-                    int vy = parentY + ((b >> 2) & 3) * blockVoxels;
-                    int vz = parentZ + (b & 3) * blockVoxels;
-                    inCols[0 * 64 + b] = vx * _step + half;
-                    inCols[1 * 64 + b] = vy * _step + half;
-                    inCols[2 * 64 + b] = vz * _step + half;
+                    FillLeafCoords64Avx2(inBuf, inBuf + 64, inBuf + 128, parentX, parentY, parentZ, blockVoxels, step, half);
+                    FillStagedColumns64Avx2(s, inBuf + 192, parentX, parentZ, blockVoxels);
 
-                    int gx = vx >> _minLeafShift;
-                    int gz = vz >> _minLeafShift;
-                    int colBase = (gx * _gridSide + gz) * _k;
-                    for (int c = 0; c < _k; c++)
-                        inCols[(3 + c) * 64 + b] = _colValues[colBase + c];
-                }
-
-                ref float inRef = ref MemoryMarshal.GetReference(inCols);
-                Span<Vector256<float>> aIn = stackalloc Vector256<float>[3 + _k];
-                Span<float> outLanes = stackalloc float[8];
-                ref float outRef = ref MemoryMarshal.GetReference(outLanes);
-
-                for (int baseB = 0; baseB < 64; baseB += 8)
-                {
-                    for (int ch = 0; ch < 3 + _k; ch++)
-                        aIn[ch] = Vector256.LoadUnsafe(ref inRef, (nuint)(ch * 64 + baseB));
-
-                    _voxCtx.EvaluateAvx2(aIn, _avxRegs);
-                    Vector256.StoreUnsafe(_avxRegs[outNode], ref outRef);
-                    for (int l = 0; l < 8; l++)
+                    if (voxCtx.HasCompiledPointsKernel)
                     {
-                        ushort mat = (ushort)ClampMaterial(outLanes[l]);
-                        if (mat != 0)
+                        float** inPtrs = stackalloc float*[chCount];
+                        for (int ch = 0; ch < chCount; ch++)
+                            inPtrs[ch] = inBuf + (ch << 6);
+                        voxCtx.EvaluateCompiledPointsAvx2(inPtrs, outBuf, 8);
+                    }
+                    else
+                    {
+                        Span<Vector256<float>> avxRegs = n <= 48
+                            ? stackalloc Vector256<float>[n]
+                            : SamplerThreadScratch.GetAvx(n);
+                        Span<Vector256<float>> aIn = stackalloc Vector256<float>[chCount];
+                        for (int baseB = 0; baseB < 64; baseB += 8)
                         {
-                            int slot = baseB + l;
-                            leafMask |= 1UL << slot;
-                            slotValues[slot] = mat;
+                            for (int ch = 0; ch < chCount; ch++)
+                                aIn[ch] = Avx.LoadVector256(inBuf + (ch << 6) + baseB);
+                            voxCtx.EvaluateAvx2(aIn, avxRegs);
+                            Avx.Store(outBuf + baseB, avxRegs[outNode]);
                         }
                     }
                 }
+                leafMask = CompactMaterials64Avx2(outBuf, compactedLeafValues);
                 return;
             }
 
             int lanes = VectorOps2.Count;
             if (Vector.IsHardwareAccelerated && activeSlotsMask == ulong.MaxValue && lanes is 4 or 8 or 16)
             {
-                Span<float> inCols = stackalloc float[(3 + _k) * 64];
+                Vector<float>[] simdRegs = SamplerThreadScratch.GetSimd(n);
+                Span<float> inCols = stackalloc float[chCount * 64];
                 for (int b = 0; b < 64; b++)
                 {
                     int vx = parentX + ((b >> 4) & 3) * blockVoxels;
                     int vy = parentY + ((b >> 2) & 3) * blockVoxels;
                     int vz = parentZ + (b & 3) * blockVoxels;
-                    inCols[0 * 64 + b] = vx * _step + half;
-                    inCols[1 * 64 + b] = vy * _step + half;
-                    inCols[2 * 64 + b] = vz * _step + half;
+                    inCols[0 * 64 + b] = vx * step + half;
+                    inCols[1 * 64 + b] = vy * step + half;
+                    inCols[2 * 64 + b] = vz * step + half;
 
-                    int gx = vx >> _minLeafShift;
-                    int gz = vz >> _minLeafShift;
-                    int colBase = (gx * _gridSide + gz) * _k;
-                    for (int c = 0; c < _k; c++)
-                        inCols[(3 + c) * 64 + b] = _colValues[colBase + c];
+                    int gx = vx >> minLeafShift;
+                    int gz = vz >> minLeafShift;
+                    int cellIdx = gz * gridSide + gx;
+                    for (int c = 0; c < k; c++)
+                        inCols[(3 + c) * 64 + b] = colValues[c * colTotal + cellIdx];
                 }
 
-                Span<Vector<float>> vIn = stackalloc Vector<float>[3 + _k];
+                Span<Vector<float>> vIn = stackalloc Vector<float>[chCount];
                 Span<float> outLanes = stackalloc float[lanes];
                 for (int baseB = 0; baseB < 64; baseB += lanes)
                 {
-                    for (int ch = 0; ch < 3 + _k; ch++)
+                    for (int ch = 0; ch < chCount; ch++)
                         vIn[ch] = new Vector<float>(inCols.Slice(ch * 64 + baseB, lanes));
 
-                    _voxCtx.EvaluateGeneric<VectorOps2, Vector<float>, Vector<int>>(vIn, _simdRegs);
-                    _simdRegs[outNode].CopyTo(outLanes);
+                    voxCtx.EvaluateGeneric<VectorOps2, Vector<float>, Vector<int>>(vIn, simdRegs);
+                    simdRegs[outNode].CopyTo(outLanes);
                     for (int l = 0; l < lanes; l++)
                     {
                         ushort mat = (ushort)ClampMaterial(outLanes[l]);
                         if (mat != 0)
                         {
-                            int slot = baseB + l;
-                            leafMask |= 1UL << slot;
-                            slotValues[slot] = mat;
+                            leafMask |= 1UL << (baseB + l);
+                            compactedLeafValues[leafOut++] = mat;
                         }
                     }
                 }
                 return;
             }
 
-            Span<float> sIn = stackalloc float[3 + _k];
+            Span<float> scalarRegs = n <= 64
+                ? stackalloc float[n]
+                : SamplerThreadScratch.GetScalar(n);
+            Span<float> sIn = stackalloc float[chCount];
             ulong rem = activeSlotsMask;
-            while (rem != 0)
+            while (rem != 0UL)
             {
                 int b = BitOperations.TrailingZeroCount(rem);
                 rem &= rem - 1UL;
                 int vx = parentX + ((b >> 4) & 3) * blockVoxels;
                 int vy = parentY + ((b >> 2) & 3) * blockVoxels;
                 int vz = parentZ + (b & 3) * blockVoxels;
-                sIn[0] = vx * _step + half;
-                sIn[1] = vy * _step + half;
-                sIn[2] = vz * _step + half;
+                sIn[0] = vx * step + half;
+                sIn[1] = vy * step + half;
+                sIn[2] = vz * step + half;
 
-                int gx = vx >> _minLeafShift;
-                int gz = vz >> _minLeafShift;
-                int colBase = (gx * _gridSide + gz) * _k;
-                for (int c = 0; c < _k; c++)
-                    sIn[3 + c] = _colValues[colBase + c];
+                int gx = vx >> minLeafShift;
+                int gz = vz >> minLeafShift;
+                int cellIdx = gz * gridSide + gx;
+                for (int c = 0; c < k; c++)
+                    sIn[3 + c] = colValues[c * colTotal + cellIdx];
 
-                _voxCtx.EvaluateGeneric<ScalarOps2, float, int>(sIn, _scalarRegs);
-                ushort mat = (ushort)ClampMaterial(_scalarRegs[outNode]);
+                voxCtx.EvaluateGeneric<ScalarOps2, float, int>(sIn, scalarRegs);
+                ushort mat = (ushort)ClampMaterial(scalarRegs[outNode]);
                 if (mat != 0)
                 {
                     leafMask |= 1UL << b;
-                    slotValues[b] = mat;
+                    compactedLeafValues[leafOut++] = mat;
                 }
             }
         }

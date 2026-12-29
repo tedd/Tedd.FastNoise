@@ -40,6 +40,15 @@ public enum OctaveRotationMode : byte
     RotateOctaves = 1
 }
 
+/// <summary>Memory layout for multi-channel graph inputs and multi-output graph results.</summary>
+public enum GraphDataLayout2 : byte
+{
+    /// <summary>Structure-of-arrays (one contiguous float buffer/span per channel: <c>channel * sampleCount + sampleIndex</c>). Fastest for SIMD stores.</summary>
+    Planar = 0,
+    /// <summary>Array-of-structures (sample-major interleaved channels: <c>sampleIndex * channelCount + channel</c>).</summary>
+    Interleaved = 1
+}
+
 /// <summary>Execution backend selection for <see cref="FastNoiseGenerator2"/> fills and tree builders.</summary>
 public enum NoiseBackend2 : byte
 {
@@ -162,6 +171,18 @@ public readonly record struct LodPolicy2
 
     /// <summary>Smoothly ramp the finest surviving octave's amplitude across the cull threshold to eliminate LOD popping.</summary>
     public bool FadeLastOctave { get; init; }
+
+    /// <summary>When true, <see cref="NoiseStack2"/> skips layers whose <c>FeatureSize</c> is finer than <c>NyquistFactor * step</c>.</summary>
+    public bool CullLayers { get; init; }
+
+    /// <summary>Returns whether a layer with the given <paramref name="featureSize"/> should be evaluated at sample spacing <paramref name="step"/>.</summary>
+    public bool ShouldEvaluateLayer(float featureSize, float step)
+    {
+        if (!CullLayers || featureSize <= 0f || step <= 0f || !float.IsFinite(step))
+            return true;
+        float nyquist = NyquistFactor > 0f ? NyquistFactor : 2f;
+        return featureSize >= nyquist * step;
+    }
 
     /// <summary>Resolves the active octave count and final-octave fade multiplier for a given voxel spacing.</summary>
     public (int ActiveOctaves, float LastOctaveFade) Resolve(float baseFrequency, float lacunarity, int octaves, float step)

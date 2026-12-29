@@ -263,6 +263,7 @@ void main() {
     }
 
     ivec3 norm = enter >= 0.0 ? entryN : ivec3(0);
+    bool isV2 = ((w0 >> 8u) & 0x0Fu) == 2u;
     uint valWordOff = treeBuf.words[3] >> 2u;
 
     if (kind == 1u) {
@@ -278,12 +279,14 @@ void main() {
         move.y ? 1.0 / rq.dir.y : 0.0,
         move.z ? 1.0 / rq.dir.z : 0.0);
 
-    // Zero-local-memory 3-level nested register-resident DDA fast path for levels == 6 (64^3):
+    // Zero-local-memory 3-level nested register-resident DDA fast path for levels == 6 (64^3, Format v1 & v2):
     if (levels == 6) {
-        uint rCLo = treeBuf.words[4u], rCHi = treeBuf.words[5u];
-        uint rLLo = treeBuf.words[6u], rLHi = treeBuf.words[7u];
+        uint leafWordBase = isV2 ? (treeBuf.words[5u] >> 2u) : 0u;
+        uint rNb = isV2 ? 8u : 4u;
+        uint rCLo = treeBuf.words[rNb + 0u], rCHi = treeBuf.words[rNb + 1u];
+        uint rLLo = treeBuf.words[rNb + 2u], rLHi = treeBuf.words[rNb + 3u];
         if ((rCLo | rCHi | rLLo | rLHi) == 0u) { hitBuf.hits[rIdx] = miss; return; }
-        uint rFirstChild = treeBuf.words[8u], rFirstVal = treeBuf.words[9u];
+        uint rFirstChild = treeBuf.words[rNb + 4u], rFirstVal = treeBuf.words[rNb + 5u];
 
         vec3 absInv = vec3(move.x ? abs(inv.x) : 1e30, move.y ? abs(inv.y) : 1e30, move.z ? abs(inv.z) : 1e30);
         ivec3 stepDir = ivec3(rq.dir.x > 0.0 ? 1 : -1, rq.dir.y > 0.0 ? 1 : -1, rq.dir.z > 0.0 ? 1 : -1);
@@ -330,7 +333,8 @@ void main() {
             float tNext0 = min(tMax0.x, min(tMax0.y, tMax0.z));
             if ((((b0 < 32u) ? rCLo : rCHi) & bit0) != 0u) {
                 float tLeave1 = min(leave, tNext0);
-                uint mNb = 4u + (rFirstChild + popcntPrefix64(rCLo, rCHi, b0)) * 6u;
+                uint mNode = rFirstChild + popcntPrefix64(rCLo, rCHi, b0);
+                uint mNb = isV2 ? (8u + (mNode << 3u)) : (4u + mNode * 6u);
                 uint mCLo = treeBuf.words[mNb + 0u], mCHi = treeBuf.words[mNb + 1u];
                 uint mLLo = treeBuf.words[mNb + 2u], mLHi = treeBuf.words[mNb + 3u];
                 if ((mCLo | mCHi | mLLo | mLHi) != 0u) {
@@ -370,10 +374,20 @@ void main() {
                         float tNext1 = min(tMax1.x, min(tMax1.y, tMax1.z));
                         if ((((b1 < 32u) ? mCLo : mCHi) & bit1) != 0u) {
                             float tLeave2 = min(tLeave1, tNext1);
-                            uint lNb = 4u + (mFirstChild + popcntPrefix64(mCLo, mCHi, b1)) * 6u;
-                            uint lLLo = treeBuf.words[lNb + 2u], lLHi = treeBuf.words[lNb + 3u];
+                            uint lNode = mFirstChild + popcntPrefix64(mCLo, mCHi, b1);
+                            uint lLLo, lLHi, lFirstVal;
+                            if (isV2) {
+                                uint lNb = leafWordBase + (lNode << 2u);
+                                lLLo = treeBuf.words[lNb + 0u];
+                                lLHi = treeBuf.words[lNb + 1u];
+                                lFirstVal = treeBuf.words[lNb + 2u];
+                            } else {
+                                uint lNb = 4u + lNode * 6u;
+                                lLLo = treeBuf.words[lNb + 2u];
+                                lLHi = treeBuf.words[lNb + 3u];
+                                lFirstVal = treeBuf.words[lNb + 5u];
+                            }
                             if ((lLLo | lLHi) != 0u) {
-                                uint lFirstVal = treeBuf.words[lNb + 5u];
                                 ivec3 box2 = box1 | (lc1 << 2);
                                 float t2 = t1; ivec3 n2 = n1;
                                 vec3 p2 = rq.origin + rq.dir * t2;
@@ -442,6 +456,7 @@ void main() {
         move.y ? reconcileCell(0, side, rq.origin.y, rq.dir.y, inv.y, t) : entryCoordStatic(rq.origin.y, side),
         move.z ? reconcileCell(0, side, rq.origin.z, rq.dir.z, inv.z, t) : entryCoordStatic(rq.origin.z, side));
 
+    uint leafWordBaseGen = isV2 ? (treeBuf.words[5u] >> 2u) : 0u;
     uint stNode[6];
     int stShift[6];
     ivec3 stBox[6];
@@ -464,11 +479,25 @@ void main() {
         }
 
         while (true) {
-            uint nb = 4u + curNode * 6u;
-            uint cLo = treeBuf.words[nb + 0u], cHi = treeBuf.words[nb + 1u];
-            uint lLo = treeBuf.words[nb + 2u], lHi = treeBuf.words[nb + 3u];
-            uint firstChild = treeBuf.words[nb + 4u];
-            uint firstVal = treeBuf.words[nb + 5u];
+            uint cLo, cHi, lLo, lHi, firstChild, firstVal;
+            if (isV2) {
+                if (curShift == 0) {
+                    uint nb = leafWordBaseGen + (curNode << 2u);
+                    cLo = 0u; cHi = 0u; firstChild = 0u;
+                    lLo = treeBuf.words[nb + 0u]; lHi = treeBuf.words[nb + 1u];
+                    firstVal = treeBuf.words[nb + 2u];
+                } else {
+                    uint nb = 8u + (curNode << 3u);
+                    cLo = treeBuf.words[nb + 0u]; cHi = treeBuf.words[nb + 1u];
+                    lLo = treeBuf.words[nb + 2u]; lHi = treeBuf.words[nb + 3u];
+                    firstChild = treeBuf.words[nb + 4u]; firstVal = treeBuf.words[nb + 5u];
+                }
+            } else {
+                uint nb = 4u + curNode * 6u;
+                cLo = treeBuf.words[nb + 0u]; cHi = treeBuf.words[nb + 1u];
+                lLo = treeBuf.words[nb + 2u]; lHi = treeBuf.words[nb + 3u];
+                firstChild = treeBuf.words[nb + 4u]; firstVal = treeBuf.words[nb + 5u];
+            }
 
             uint b = uint((((c.x >> curShift) & 3) << 4) | (((c.y >> curShift) & 3) << 2) | ((c.z >> curShift) & 3));
             bool isChild = (b < 32u) ? ((cLo & (1u << b)) != 0u) : ((cHi & (1u << (b - 32u))) != 0u);

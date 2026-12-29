@@ -308,4 +308,139 @@ public sealed class FastNoise2CoreAndTreeTests
         Assert.Equal(Tree64StorageKind.Empty, skyTree.AsSpan().StorageKind);
         Assert.Equal(16, skyTree.EncodedLength);
     }
+
+    [Fact]
+    public void TryCompileTerrainAndVolumeDirectBufferApisMatchOwnedCompileAndHandleEdgeCases()
+    {
+        var col = new ProceduralGraph2();
+        var cx = col.Input(0);
+        var cz = col.Input(1);
+        var hills = col.Noise2D(new FastNoiseGenerator2(101)
+        {
+            NoiseType = NoiseType2.Gradient, FractalType = FractalType2.FBm, Frequency = 0.02f, Octaves = 3
+        }, cx, cz);
+        var colGraph = col.Compile(col.Constant(18f) + hills * col.Constant(10f));
+
+        var vox = new ProceduralGraph2();
+        var vx = vox.Input(0);
+        var vy = vox.Input(1);
+        var vz = vox.Input(2);
+        var surf = vox.Input(3);
+        var cave = vox.Noise3D(new FastNoiseGenerator2(202)
+        {
+            NoiseType = NoiseType2.Simplex, Frequency = 0.07f
+        }, vx, vy, vz);
+        var mat = vox.Select(vox.LessThanOrEqual(vy, surf),
+            vox.Select(vox.GreaterThan(cave, vox.Constant(0.45f)), vox.Material(0),
+                vox.Select(vox.GreaterThan(vy, surf - vox.Constant(2f)), vox.Material(2), vox.Material(1))),
+            vox.Material(0));
+        var voxGraph = vox.Compile(mat);
+
+        // Pure solid uniform-below-surface terrain graph (no caves) to verify uniform whole-chunk collapse:
+        var solidVox = new ProceduralGraph2();
+        var svy = solidVox.Input(1);
+        var sSurf = solidVox.Input(3);
+        var solidVoxGraph = solidVox.Compile(
+            solidVox.Select(solidVox.LessThanOrEqual(svy, sSurf), solidVox.Material(7), solidVox.Material(0)));
+
+        // Pure 3D volume graph:
+        var vol = new ProceduralGraph2();
+        var gx = vol.Input(0);
+        var gy = vol.Input(1);
+        var gz = vol.Input(2);
+        var gHills = vol.Noise2D(new FastNoiseGenerator2(303)
+        {
+            NoiseType = NoiseType2.Gradient, FractalType = FractalType2.FBm, Frequency = 0.025f, Octaves = 3
+        }, gx, gz);
+        var gSurf = vol.Constant(20f) + gHills * vol.Constant(9f);
+        var volGraph = vol.Compile(vol.Select(vol.LessThanOrEqual(gy, gSurf), vol.Material(4), vol.Material(0)));
+
+        var byteBuf = new byte[Tree64<ushort>.GetMaximumSize(6)];
+        var wordBuf = new uint[Tree64<ushort>.GetMaximumWordCount(6)];
+
+        foreach (int levels in new[] { 0, 1, 2, 4, 5, 6 })
+        {
+            int side = 1 << levels;
+            int stride = Math.Max(1, side / 8);
+
+            // Staged terrain: owned vs TryCompileTerrain (bytes, words, sequential & parallel)
+            var ownedTerrain = Voxtree64Compiler.CompileTerrain(colGraph, voxGraph, levels, 32.0, 2.0, -64.0, step: 1f, minLeafLevel: 0);
+            Assert.True(new Tree64Span<ushort>(ownedTerrain.Data.Span).IsWellFormed());
+
+            Assert.True(Voxtree64Compiler.TryCompileTerrain(colGraph, voxGraph, levels, 32.0, 2.0, -64.0,
+                byteBuf, out int tBytesPar, step: 1f, minLeafLevel: 0, parallel: true));
+            Assert.True(Voxtree64Compiler.TryCompileTerrain(colGraph, voxGraph, levels, 32.0, 2.0, -64.0,
+                wordBuf, out int tWordsSeq, step: 1f, minLeafLevel: 0, parallel: false));
+
+            var tSpanPar = new Tree64Span<ushort>(byteBuf.AsSpan(0, tBytesPar));
+            var tSpanSeq = new Tree64Span<ushort>(wordBuf.AsSpan(0, tWordsSeq));
+            Assert.True(tSpanPar.IsWellFormed());
+            Assert.True(tSpanSeq.IsWellFormed());
+
+            for (int x = 0; x < side; x += stride)
+                for (int y = 0; y < side; y += stride)
+                    for (int z = 0; z < side; z += stride)
+                    {
+                        ushort expected = ownedTerrain.Get(x, y, z);
+                        Assert.Equal(expected, tSpanPar.Get(x, y, z));
+                        Assert.Equal(expected, tSpanSeq.Get(x, y, z));
+                    }
+
+            // Pure 3D volume: owned vs TryCompileVolume (bytes, words, sequential & parallel)
+            var ownedVol = Voxtree64Compiler.CompileVolume(volGraph, levels, -48.0, 0.0, 96.0, step: 1f, minLeafLevel: 0);
+            Assert.True(new Tree64Span<ushort>(ownedVol.Data.Span).IsWellFormed());
+
+            Assert.True(Voxtree64Compiler.TryCompileVolume(volGraph, levels, -48.0, 0.0, 96.0,
+                byteBuf, out int vBytesPar, step: 1f, minLeafLevel: 0, parallel: true));
+            Assert.True(Voxtree64Compiler.TryCompileVolume(volGraph, levels, -48.0, 0.0, 96.0,
+                wordBuf, out int vWordsSeq, step: 1f, minLeafLevel: 0, parallel: false));
+
+            var vSpanPar = new Tree64Span<ushort>(byteBuf.AsSpan(0, vBytesPar));
+            var vSpanSeq = new Tree64Span<ushort>(wordBuf.AsSpan(0, vWordsSeq));
+            Assert.True(vSpanPar.IsWellFormed());
+            Assert.True(vSpanSeq.IsWellFormed());
+
+            for (int x = 0; x < side; x += stride)
+                for (int y = 0; y < side; y += stride)
+                    for (int z = 0; z < side; z += stride)
+                    {
+                        ushort expected = ownedVol.Get(x, y, z);
+                        Assert.Equal(expected, vSpanPar.Get(x, y, z));
+                        Assert.Equal(expected, vSpanSeq.Get(x, y, z));
+                    }
+        }
+
+        // Undersized buffers must cleanly return false with 0 written:
+        Span<byte> tinyBytes = stackalloc byte[8];
+        Span<uint> tinyWords = stackalloc uint[2];
+        Assert.False(Voxtree64Compiler.TryCompileTerrain(colGraph, voxGraph, 5, 32.0, 2.0, -64.0, tinyBytes, out int failB));
+        Assert.Equal(0, failB);
+        Assert.False(Voxtree64Compiler.TryCompileTerrain(colGraph, voxGraph, 5, 32.0, 2.0, -64.0, tinyWords, out int failW));
+        Assert.Equal(0, failW);
+        Assert.False(Voxtree64Compiler.TryCompileVolume(volGraph, 5, -48.0, 0.0, 96.0, tinyBytes, out failB));
+        Assert.Equal(0, failB);
+        Assert.False(Voxtree64Compiler.TryCompileVolume(volGraph, 5, -48.0, 0.0, 96.0, tinyWords, out failW));
+        Assert.Equal(0, failW);
+
+        // O(1) whole-chunk early-exit: empty sky (16 B) and uniform deep solid (20 B) on both terrain and volume:
+        Assert.True(Voxtree64Compiler.TryCompileTerrain(colGraph, solidVoxGraph, 6, 0.0, 300.0, 0.0, byteBuf, out int skyLen));
+        Assert.Equal(16, skyLen);
+        Assert.Equal(Tree64StorageKind.Empty, new Tree64Span<ushort>(byteBuf.AsSpan(0, skyLen)).StorageKind);
+
+        Assert.True(Voxtree64Compiler.TryCompileTerrain(colGraph, solidVoxGraph, 6, 0.0, -300.0, 0.0, byteBuf, out int solidLen));
+        Assert.Equal(20, solidLen);
+        var solidSpan = new Tree64Span<ushort>(byteBuf.AsSpan(0, solidLen));
+        Assert.Equal(Tree64StorageKind.Uniform, solidSpan.StorageKind);
+        Assert.Equal((ushort)7, solidSpan.Get(31, 31, 31));
+
+        Assert.True(Voxtree64Compiler.TryCompileVolume(volGraph, 6, 0.0, 300.0, 0.0, byteBuf, out int volSkyLen));
+        Assert.Equal(16, volSkyLen);
+        Assert.Equal(Tree64StorageKind.Empty, new Tree64Span<ushort>(byteBuf.AsSpan(0, volSkyLen)).StorageKind);
+
+        Assert.True(Voxtree64Compiler.TryCompileVolume(volGraph, 6, 0.0, -300.0, 0.0, byteBuf, out int volSolidLen));
+        Assert.Equal(20, volSolidLen);
+        var volSolidSpan = new Tree64Span<ushort>(byteBuf.AsSpan(0, volSolidLen));
+        Assert.Equal(Tree64StorageKind.Uniform, volSolidSpan.StorageKind);
+        Assert.Equal((ushort)4, volSolidSpan.Get(12, 34, 56));
+    }
 }

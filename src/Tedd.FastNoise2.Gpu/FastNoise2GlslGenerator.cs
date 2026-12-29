@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -9,21 +8,7 @@ using Tedd.FastNoise2.Procedural;
 namespace Tedd.FastNoise2.Gpu;
 
 /// <summary>
-/// 64-byte (4 x vec4/ivec4) GPU-uploaded per-octave chunk-relative frame.
-/// Carries exact 32-bit modular primed lattice cells so GPU shaders execute in 100% pure <c>float32</c> at planetary coordinates.
-/// </summary>
-[StructLayout(LayoutKind.Sequential, Size = 64)]
-internal struct GpuOctaveFrame
-{
-    public uint Seed, BasePx, BasePy, BasePz;
-    public float FracX, FracY, FracZ, Amplitude;
-    public float M00, M01, M02, Frequency;
-    public float M10, M11, M12, Flags; // Flags: bit0=isRotated, bit1=useHermite, bit2=zeroMeanSub
-    public float M20, M21, M22, Pad;
-}
-
-/// <summary>
-/// 80-byte GPU-uploaded octave frame (5 x 16B std430-aligned vec4s).
+/// 80-byte GPU-uploaded octave frame (5 x 16B std430-aligned vec4s), used by dynamic <see cref="VulkanNoiseProducer2"/>.
 /// </summary>
 [StructLayout(LayoutKind.Sequential, Size = 80)]
 internal struct GpuOctaveFrameStd430
@@ -68,9 +53,15 @@ internal struct GpuOctaveFrameStd430
     };
 }
 
-/// <summary>Generates pure-<c>float32</c> fast-math GLSL 450 kernels, graph evaluators, and interval-pruning functions.</summary>
+/// <summary>
+/// Generates pure-<c>float32</c> fast-math GLSL 450 kernels, constant-baked unrolled graph evaluators,
+/// Y-tiled 2D-in-3D hoisted grid batch shaders, point-batch shaders, and interval-pruning functions.
+/// </summary>
 public static class FastNoise2GlslGenerator
 {
+    /// <summary>Default vertical tile height used by GPU 2D-in-3D hoisted grid kernels.</summary>
+    internal const uint DefaultHoistYTile = 16u;
+
     /// <summary>Core table-free pure-FP32 GLSL noise library matching <c>FastKernels2</c>.</summary>
     public const string CoreKernelsGlsl = """
 const uint FN2_PRIME_X = 501125321u;
@@ -96,6 +87,12 @@ struct Fn2OctaveFrame {
     vec4 m1;          // xyz=m1
     vec3 m2;          // xyz=m2
     uint flags;       // bit0=rotated, bit1=hermite, bit2=zeroMeanSub
+};
+
+// 32-byte compact chunk-relative origin state for constant-baked compiled graph shaders.
+struct Fn2OctaveOrigin {
+    uvec4 basePrimed; // xyz=basePrimed, w=pad
+    vec4 frac;        // xyz=frac, w=pad
 };
 
 uint fn2_hash2(uint seed, uint xp, uint yp) {
@@ -362,117 +359,41 @@ vec2 fn2_shapeInterval(vec2 raw, uint fractalType, bool zm, float octAmp) {
 """;
 
     /// <summary>
-    /// Generates inspectable pure-<c>float32</c> GLSL functions <c>evalGraphPoint</c> and <c>evalGraphInterval</c>
-    /// for a compiled <see cref="CompiledGraph2"/>, along with the frame table mapping for each noise node.
+    /// Generates inspectable constant-baked pure-<c>float32</c> GLSL functions <c>evalGraphPoint</c> and
+    /// <c>evalGraphInterval</c> for <see cref="VulkanTree64Producer"/>, reading compact 32-byte <c>Fn2OctaveOrigin</c>
+    /// entries from <c>frameBuf.origins[]</c>.
     /// </summary>
-    public static string GenerateGraphFunctions(
-        CompiledGraph2 graph,
-        out (int NodeId, int FirstFrameSlot, int FrameCount)[] noiseFrameMap,
-        out int totalFrameSlots)
+    public static string GenerateGraphFunctions(CompiledGraph2 graph, out int totalOriginSlots)
     {
         ArgumentNullException.ThrowIfNull(graph);
-
-        var map = new List<(int NodeId, int FirstFrameSlot, int FrameCount)>();
-        int cursor = 0;
-        foreach (var node in graph.Nodes)
-        {
-            if (node.Op is GraphOp2.Noise2D or GraphOp2.Noise3D)
-            {
-                var spec = node.Noise!.Value;
-                int count = (spec.LastOctaveFade <= 0f && spec.ActiveOctaves <= 1) ? 0 : spec.ActiveOctaves;
-                map.Add((node.Id, cursor, count));
-                cursor += count;
-            }
-        }
-        noiseFrameMap = map.ToArray();
-        totalFrameSlots = Math.Max(1, cursor);
-
-        var slotLookup = new Dictionary<int, (int First, int Count)>();
-        foreach (var item in noiseFrameMap)
-            slotLookup[item.NodeId] = (item.FirstFrameSlot, item.FrameCount);
+        totalOriginSlots = Math.Max(1, graph.OctaveTemplates.Length);
 
         var sb = new StringBuilder(4096);
 
-        // 1. Point evaluation function:
+        // 1. Constant-baked unrolled point evaluation function:
         sb.AppendLine("float evalGraphPoint(vec3 localPos, vec3 worldOriginF) {");
-        foreach (var n in graph.Nodes)
-        {
-            sb.Append("    float n").Append(n.Id).Append(" = ");
-            switch (n.Op)
+        EmitPointNodes(sb, graph, yFilterMode: 0, indent: "    ",
+            inputExpr: static idx => idx switch
             {
-                case GraphOp2.Constant:
-                    sb.Append(Lit(n.Constant)).AppendLine(";");
-                    break;
-                case GraphOp2.Input:
-                    sb.Append(n.InputIndex switch
-                    {
-                        0 => "(worldOriginF.x + localPos.x)",
-                        1 => "(worldOriginF.y + localPos.y)",
-                        2 => "(worldOriginF.z + localPos.z)",
-                        _ => "0.0"
-                    }).AppendLine(";");
-                    break;
-                case GraphOp2.Add: sb.Append($"(n{n.A} + n{n.B});\n"); break;
-                case GraphOp2.Subtract: sb.Append($"(n{n.A} - n{n.B});\n"); break;
-                case GraphOp2.Multiply: sb.Append($"(n{n.A} * n{n.B});\n"); break;
-                case GraphOp2.Divide: sb.Append($"(n{n.A} / n{n.B});\n"); break;
-                case GraphOp2.Negate: sb.Append($"(-n{n.A});\n"); break;
-                case GraphOp2.Abs: sb.Append($"abs(n{n.A});\n"); break;
-                case GraphOp2.Min: sb.Append($"min(n{n.A}, n{n.B});\n"); break;
-                case GraphOp2.Max: sb.Append($"max(n{n.A}, n{n.B});\n"); break;
-                case GraphOp2.Floor: sb.Append($"floor(n{n.A});\n"); break;
-                case GraphOp2.Sqrt: sb.Append($"sqrt(max(0.0, n{n.A}));\n"); break;
-                case GraphOp2.LessThan: sb.Append($"(n{n.A} < n{n.B} ? 1.0 : 0.0);\n"); break;
-                case GraphOp2.LessThanOrEqual: sb.Append($"(n{n.A} <= n{n.B} ? 1.0 : 0.0);\n"); break;
-                case GraphOp2.GreaterThan: sb.Append($"(n{n.A} > n{n.B} ? 1.0 : 0.0);\n"); break;
-                case GraphOp2.GreaterThanOrEqual: sb.Append($"(n{n.A} >= n{n.B} ? 1.0 : 0.0);\n"); break;
-                case GraphOp2.And: sb.Append($"((n{n.A} != 0.0 && n{n.B} != 0.0) ? 1.0 : 0.0);\n"); break;
-                case GraphOp2.Or: sb.Append($"((n{n.A} != 0.0 || n{n.B} != 0.0) ? 1.0 : 0.0);\n"); break;
-                case GraphOp2.Not: sb.Append($"(n{n.A} == 0.0 ? 1.0 : 0.0);\n"); break;
-                case GraphOp2.Select: sb.Append($"(n{n.A} != 0.0 ? n{n.B} : n{n.C});\n"); break;
-                case GraphOp2.Noise2D:
-                {
-                    var (first, cnt) = slotLookup[n.Id];
-                    var spec = n.Noise!.Value;
-                    string cx = CoordExpr(graph.Nodes[n.A], $"n{n.A}");
-                    string cy = CoordExpr(graph.Nodes[n.B], $"n{n.B}");
-                    sb.AppendLine("0.0;");
-                    if (cnt > 0)
-                    {
-                        sb.AppendLine($"    for (int o = 0; o < {cnt}; ++o) {{");
-                        sb.AppendLine($"        Fn2OctaveFrame fr = frameBuf.frames[{first} + o];");
-                        sb.AppendLine($"        n{n.Id} += fn2_sampleFrame2(fr, {(uint)spec.NoiseType}u, {(uint)spec.FractalType}u, {cx}, {cy}) * fr.fracAmp.w;");
-                        sb.AppendLine("    }");
-                    }
-                    break;
-                }
-                case GraphOp2.Noise3D:
-                {
-                    var (first, cnt) = slotLookup[n.Id];
-                    var spec = n.Noise!.Value;
-                    string cx = CoordExpr(graph.Nodes[n.A], $"n{n.A}");
-                    string cy = CoordExpr(graph.Nodes[n.B], $"n{n.B}");
-                    string cz = CoordExpr(graph.Nodes[n.C], $"n{n.C}");
-                    sb.AppendLine("0.0;");
-                    if (cnt > 0)
-                    {
-                        sb.AppendLine($"    for (int o = 0; o < {cnt}; ++o) {{");
-                        sb.AppendLine($"        Fn2OctaveFrame fr = frameBuf.frames[{first} + o];");
-                        sb.AppendLine($"        n{n.Id} += fn2_sampleFrame3(fr, {(uint)spec.NoiseType}u, {(uint)spec.FractalType}u, {cx}, {cy}, {cz}) * fr.fracAmp.w;");
-                        sb.AppendLine("    }");
-                    }
-                    break;
-                }
-            }
-        }
+                0 => "(worldOriginF.x + localPos.x)",
+                1 => "(worldOriginF.y + localPos.y)",
+                2 => "(worldOriginF.z + localPos.z)",
+                _ => "0.0"
+            },
+            originBufName: "frameBuf.origins",
+            originBaseExpr: "0u",
+            localPosName: "localPos");
         sb.Append("    return n").Append(graph.Outputs[0]).AppendLine(";");
         sb.AppendLine("}");
 
-        // 2. Interval evaluation function for GPU top-down sparse 64-tree pruning:
+        // 2. Constant-baked interval evaluation function for GPU top-down sparse 64-tree pruning:
         sb.AppendLine("vec2 evalGraphInterval(vec2 lx, vec2 ly, vec2 lz, vec3 worldOriginF) {");
-        foreach (var n in graph.Nodes)
+        var flat = graph.FlatInstructions;
+        var templates = graph.OctaveTemplates;
+        for (int i = 0; i < flat.Length; i++)
         {
-            sb.Append("    vec2 b").Append(n.Id).Append(" = ");
+            ref readonly var n = ref flat[i];
+            sb.Append("    vec2 b").Append(i).Append(" = ");
             switch (n.Op)
             {
                 case GraphOp2.Constant:
@@ -493,6 +414,9 @@ vec2 fn2_shapeInterval(vec2 raw, uint fractalType, bool zm, float octAmp) {
                     break;
                 case GraphOp2.Multiply:
                     sb.Append(n.A == n.B ? $"fn2_isqr(b{n.A});\n" : $"fn2_imul(b{n.A}, b{n.B});\n");
+                    break;
+                case GraphOp2.MultiplyAdd:
+                    sb.Append(n.A == n.B ? $"(fn2_isqr(b{n.A}) + b{n.C});\n" : $"(fn2_imul(b{n.A}, b{n.B}) + b{n.C});\n");
                     break;
                 case GraphOp2.Divide: sb.Append($"fn2_idiv(b{n.A}, b{n.B});\n"); break;
                 case GraphOp2.Negate: sb.Append($"vec2(-b{n.A}.y, -b{n.A}.x);\n"); break;
@@ -526,69 +450,11 @@ vec2 fn2_shapeInterval(vec2 raw, uint fractalType, bool zm, float octAmp) {
                     sb.Append($"((b{n.A}.x > 0.0 || b{n.A}.y < 0.0) ? b{n.B} : ((b{n.A}.x == 0.0 && b{n.A}.y == 0.0) ? b{n.C} : vec2(min(b{n.B}.x, b{n.C}.x), max(b{n.B}.y, b{n.C}.y))));\n");
                     break;
                 case GraphOp2.Noise2D:
-                {
-                    var (first, cnt) = slotLookup[n.Id];
-                    var spec = n.Noise!.Value;
-                    string ia = IntervalCoordExpr(graph.Nodes[n.A], $"b{n.A}");
-                    string ib = IntervalCoordExpr(graph.Nodes[n.B], $"b{n.B}");
-                    float hardAmp = FastKernels2.HardMaxAmplitude2D(spec.NoiseType);
-                    float hardLip = FastKernels2.HardLipschitz2D(spec.NoiseType);
-                    sb.AppendLine("vec2(0.0);");
-                    if (cnt > 0)
-                    {
-                        sb.AppendLine("    {");
-                        sb.AppendLine($"        vec2 ia = {ia}, ib = {ib};");
-                        sb.AppendLine("        float cx = 0.5 * (ia.x + ia.y), cy = 0.5 * (ib.x + ib.y);");
-                        sb.AppendLine("        float rad = max(ia.y - ia.x, ib.y - ib.x) * 0.70710678;");
-                        sb.AppendLine("        vec2 tot = vec2(0.0);");
-                        sb.AppendLine($"        for (int o = 0; o < {cnt}; ++o) {{");
-                        sb.AppendLine($"            Fn2OctaveFrame fr = frameBuf.frames[{first} + o];");
-                        sb.AppendLine("            float oa = fr.fracAmp.w; bool zm = (fr.flags & 4u) != 0u;");
-                        sb.AppendLine($"            float swing = {Lit(hardLip)} * fr.m0Freq.w * rad;");
-                        sb.AppendLine($"            vec2 raw;");
-                        sb.AppendLine($"            if (swing >= {Lit(hardAmp)}) raw = vec2(-{Lit(hardAmp)}, {Lit(hardAmp)});");
-                        sb.AppendLine($"            else {{ float cv = fn2_sampleFrame2(fr, {(uint)spec.NoiseType}u, 0u, cx, cy); raw = vec2(max(-{Lit(hardAmp)}, cv - swing), min({Lit(hardAmp)}, cv + swing)); }}");
-                        sb.AppendLine($"            tot += fn2_shapeInterval(raw, {(uint)spec.FractalType}u, zm, oa);");
-                        sb.AppendLine("        }");
-                        sb.AppendLine("        float pad = 2e-4 + max(abs(tot.x), abs(tot.y)) * 1e-4;");
-                        sb.AppendLine($"        b{n.Id} = vec2(tot.x - pad, tot.y + pad);");
-                        sb.AppendLine("    }");
-                    }
+                    EmitIntervalNoise2D(sb, i, in n, templates);
                     break;
-                }
-                case GraphOp2.Noise3D:
-                {
-                    var (first, cnt) = slotLookup[n.Id];
-                    var spec = n.Noise!.Value;
-                    string ia = IntervalCoordExpr(graph.Nodes[n.A], $"b{n.A}");
-                    string ib = IntervalCoordExpr(graph.Nodes[n.B], $"b{n.B}");
-                    string ic = IntervalCoordExpr(graph.Nodes[n.C], $"b{n.C}");
-                    float hardAmp = FastKernels2.HardMaxAmplitude3D(spec.NoiseType);
-                    float hardLip = FastKernels2.HardLipschitz3D(spec.NoiseType);
-                    bool forceEnv = spec.ErosionStrength > 0f;
-                    sb.AppendLine("vec2(0.0);");
-                    if (cnt > 0)
-                    {
-                        sb.AppendLine("    {");
-                        sb.AppendLine($"        vec2 ia = {ia}, ib = {ib}, ic = {ic};");
-                        sb.AppendLine("        float cx = 0.5 * (ia.x + ia.y), cy = 0.5 * (ib.x + ib.y), cz = 0.5 * (ic.x + ic.y);");
-                        sb.AppendLine("        float rad = max(ia.y - ia.x, max(ib.y - ib.x, ic.y - ic.x)) * 0.866025404;");
-                        sb.AppendLine("        vec2 tot = vec2(0.0);");
-                        sb.AppendLine($"        for (int o = 0; o < {cnt}; ++o) {{");
-                        sb.AppendLine($"            Fn2OctaveFrame fr = frameBuf.frames[{first} + o];");
-                        sb.AppendLine("            float oa = fr.fracAmp.w; bool zm = (fr.flags & 4u) != 0u;");
-                        sb.AppendLine($"            float swing = {Lit(hardLip)} * fr.m0Freq.w * rad;");
-                        sb.AppendLine($"            vec2 raw;");
-                        sb.AppendLine($"            if ({(forceEnv ? "true" : $"swing >= {Lit(hardAmp)}")}) raw = vec2(-{Lit(hardAmp)}, {Lit(hardAmp)});");
-                        sb.AppendLine($"            else {{ float cv = fn2_sampleFrame3(fr, {(uint)spec.NoiseType}u, 0u, cx, cy, cz); raw = vec2(max(-{Lit(hardAmp)}, cv - swing), min({Lit(hardAmp)}, cv + swing)); }}");
-                        sb.AppendLine($"            tot += fn2_shapeInterval(raw, {(uint)spec.FractalType}u, zm, oa);");
-                        sb.AppendLine("        }");
-                        sb.AppendLine("        float pad = 2e-4 + max(abs(tot.x), abs(tot.y)) * 1e-4;");
-                        sb.AppendLine($"        b{n.Id} = vec2(tot.x - pad, tot.y + pad);");
-                        sb.AppendLine("    }");
-                    }
+                default: // Noise3D
+                    EmitIntervalNoise3D(sb, i, in n, templates);
                     break;
-                }
             }
         }
         sb.Append("    return b").Append(graph.Outputs[0]).AppendLine(";");
@@ -597,32 +463,544 @@ vec2 fn2_shapeInterval(vec2 raw, uint fractalType, bool zm, float octAmp) {
         return sb.ToString();
     }
 
-    private static string CoordExpr(GraphNode2 coord, string fallbackVar)
+    /// <summary>
+    /// Generates a complete constant-baked pure-<c>float32</c> GLSL 450 compute shader for 2D/3D grids and
+    /// single-dispatch multi-region batches, with automatic Y-tiled 2D-in-3D column hoisting when applicable.
+    /// </summary>
+    public static string GenerateGridBatchShader(
+        CompiledGraph2 graph,
+        GraphDataLayout2 outputLayout,
+        out bool usesColumnHoisting,
+        out uint yTileSize)
     {
-        if (coord.Op == GraphOp2.Input && coord.InputIndex < 3)
+        ArgumentNullException.ThrowIfNull(graph);
+        if (graph.InputCount > 3)
+            throw new ArgumentException($"Grid shader requires at most 3 inputs (graph requires {graph.InputCount}).", nameof(graph));
+
+        var flat = graph.FlatInstructions;
+        var deps = graph.NodeDependencies;
+        bool anyYInvNoise = false;
+        if (graph.InputCount == 3)
         {
-            return coord.InputIndex switch
+            for (int i = 0; i < flat.Length; i++)
             {
-                0 => "localPos.x",
-                1 => "localPos.y",
-                _ => "localPos.z"
-            };
+                if ((deps[i] & (CompiledGraph2.DepY | CompiledGraph2.DepOther)) == 0
+                    && flat[i].Op is GraphOp2.Noise2D or GraphOp2.Noise3D)
+                {
+                    anyYInvNoise = true;
+                    break;
+                }
+            }
         }
-        return fallbackVar;
+
+        usesColumnHoisting = anyYInvNoise;
+        yTileSize = usesColumnHoisting ? DefaultHoistYTile : 1u;
+
+        uint totalOcts = (uint)Math.Max(1, graph.OctaveTemplates.Length);
+        int outCount = graph.OutputCount;
+
+        var sb = new StringBuilder(8192);
+        sb.AppendLine("#version 450");
+        sb.AppendLine("layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;");
+        sb.AppendLine(CoreKernelsGlsl);
+        sb.AppendLine("""
+struct Fn2GridChunk {
+    vec4 originStep; // xyz=worldOriginF, w=step
+    uvec4 dimsOut;   // x=width, y=height, z=depth, w=outputElemOffset
+};
+layout(set = 0, binding = 0, std430) readonly buffer OriginBuffer { Fn2OctaveOrigin origins[]; } originBuf;
+layout(set = 0, binding = 1, std430) readonly buffer ChunkBuffer { Fn2GridChunk chunks[]; } chunkBuf;
+layout(set = 0, binding = 2, std430) writeonly buffer OutputBuffer { float values[]; } outBuf;
+layout(push_constant) uniform Push { uvec4 gridInfo; } pc; // x=chunkCount, y=zSlicesPerChunk
+""");
+
+        sb.AppendLine("void main() {");
+        if (usesColumnHoisting)
+        {
+            sb.AppendLine("    uint x = gl_GlobalInvocationID.x;");
+            sb.AppendLine("    uint z = gl_GlobalInvocationID.y;");
+            sb.AppendLine("    uint zLin = gl_GlobalInvocationID.z;");
+            sb.AppendLine("    uint chunkIdx = zLin / pc.gridInfo.y;");
+            sb.AppendLine("    uint yTile = zLin - chunkIdx * pc.gridInfo.y;");
+            sb.AppendLine("    if (chunkIdx >= pc.gridInfo.x) return;");
+            sb.AppendLine("    Fn2GridChunk ch = chunkBuf.chunks[chunkIdx];");
+            sb.AppendLine($"    uint yStart = yTile * {yTileSize}u;");
+            sb.AppendLine("    if (x >= ch.dimsOut.x || z >= ch.dimsOut.z || yStart >= ch.dimsOut.y) return;");
+            sb.AppendLine("    float step = ch.originStep.w;");
+            sb.AppendLine("    vec3 worldOriginF = ch.originStep.xyz;");
+            sb.AppendLine("    float lx = float(x) * step;");
+            sb.AppendLine("    float lz = float(z) * step;");
+            sb.AppendLine("    vec3 lpCol = vec3(lx, 0.0, lz);");
+            sb.AppendLine($"    uint originBase = chunkIdx * {totalOcts}u;");
+            sb.AppendLine("    uint sampleStride = ch.dimsOut.x * ch.dimsOut.y * ch.dimsOut.z;");
+            sb.AppendLine();
+            sb.AppendLine("    // Hoisted Y-invariant 2D subgraph (evaluated ONCE per Y-tile into registers):");
+            EmitPointNodes(sb, graph,
+                yFilterMode: 1,
+                indent: "    ",
+                inputExpr: static idx => idx switch
+                {
+                    0 => "(worldOriginF.x + lx)",
+                    2 => "(worldOriginF.z + lz)",
+                    _ => "0.0"
+                },
+                originBufName: "originBuf.origins",
+                originBaseExpr: "originBase",
+                localPosName: "lpCol");
+            sb.AppendLine();
+            sb.AppendLine($"    uint yEnd = min(ch.dimsOut.y, yStart + {yTileSize}u);");
+            sb.AppendLine("    for (uint y = yStart; y < yEnd; ++y) {");
+            sb.AppendLine("        vec3 lp = vec3(lx, float(y) * step, lz);");
+            EmitPointNodes(sb, graph,
+                yFilterMode: 2,
+                indent: "        ",
+                inputExpr: static idx => idx switch
+                {
+                    0 => "(worldOriginF.x + lp.x)",
+                    1 => "(worldOriginF.y + lp.y)",
+                    2 => "(worldOriginF.z + lp.z)",
+                    _ => "0.0"
+                },
+                originBufName: "originBuf.origins",
+                originBaseExpr: "originBase",
+                localPosName: "lp");
+            sb.AppendLine("        uint sampleIdx = x + ch.dimsOut.x * (y + ch.dimsOut.y * z);");
+            EmitStoreOutputsGlsl(sb, graph, outputLayout, indent: "        ",
+                baseOffsetExpr: "ch.dimsOut.w", sampleIdxExpr: "sampleIdx", sampleStrideExpr: "sampleStride");
+            sb.AppendLine("    }");
+        }
+        else
+        {
+            sb.AppendLine("    uint x = gl_GlobalInvocationID.x;");
+            sb.AppendLine("    uint y = gl_GlobalInvocationID.y;");
+            sb.AppendLine("    uint zLin = gl_GlobalInvocationID.z;");
+            sb.AppendLine("    uint chunkIdx = zLin / pc.gridInfo.y;");
+            sb.AppendLine("    uint z = zLin - chunkIdx * pc.gridInfo.y;");
+            sb.AppendLine("    if (chunkIdx >= pc.gridInfo.x) return;");
+            sb.AppendLine("    Fn2GridChunk ch = chunkBuf.chunks[chunkIdx];");
+            sb.AppendLine("    if (x >= ch.dimsOut.x || y >= ch.dimsOut.y || z >= ch.dimsOut.z) return;");
+            sb.AppendLine("    float step = ch.originStep.w;");
+            sb.AppendLine("    vec3 worldOriginF = ch.originStep.xyz;");
+            sb.AppendLine("    vec3 lp = vec3(float(x) * step, float(y) * step, float(z) * step);");
+            sb.AppendLine($"    uint originBase = chunkIdx * {totalOcts}u;");
+            sb.AppendLine("    uint sampleStride = ch.dimsOut.x * ch.dimsOut.y * ch.dimsOut.z;");
+            EmitPointNodes(sb, graph, yFilterMode: 0, indent: "    ",
+                inputExpr: static idx => idx switch
+                {
+                    0 => "(worldOriginF.x + lp.x)",
+                    1 => "(worldOriginF.y + lp.y)",
+                    2 => "(worldOriginF.z + lp.z)",
+                    _ => "0.0"
+                },
+                originBufName: "originBuf.origins",
+                originBaseExpr: "originBase",
+                localPosName: "lp");
+            sb.AppendLine("    uint sampleIdx = x + ch.dimsOut.x * (y + ch.dimsOut.y * z);");
+            EmitStoreOutputsGlsl(sb, graph, outputLayout, indent: "    ",
+                baseOffsetExpr: "ch.dimsOut.w", sampleIdxExpr: "sampleIdx", sampleStrideExpr: "sampleStride");
+        }
+        sb.AppendLine("}");
+        return sb.ToString();
     }
 
-    private static string IntervalCoordExpr(GraphNode2 coord, string fallbackVar)
+    /// <summary>
+    /// Generates a complete constant-baked pure-<c>float32</c> GLSL 450 compute shader for arbitrary point batches,
+    /// supporting planar or interleaved inputs and outputs plus planetary <see cref="double"/> origin anchoring.
+    /// </summary>
+    public static string GeneratePointsBatchShader(
+        CompiledGraph2 graph,
+        GraphDataLayout2 inputLayout,
+        GraphDataLayout2 outputLayout)
     {
-        if (coord.Op == GraphOp2.Input && coord.InputIndex < 3)
-        {
-            return coord.InputIndex switch
+        ArgumentNullException.ThrowIfNull(graph);
+        int inCount = graph.InputCount;
+
+        var sb = new StringBuilder(8192);
+        sb.AppendLine("#version 450");
+        sb.AppendLine("layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;");
+        sb.AppendLine(CoreKernelsGlsl);
+        sb.AppendLine("""
+layout(set = 0, binding = 0, std430) readonly buffer OriginBuffer { Fn2OctaveOrigin origins[]; } originBuf;
+layout(set = 0, binding = 1, std430) readonly buffer InputBuffer { float inputs[]; } inBuf;
+layout(set = 0, binding = 2, std430) writeonly buffer OutputBuffer { float values[]; } outBuf;
+layout(push_constant) uniform Push { vec4 worldOriginPad; uvec4 countInfo; } pc; // countInfo.x = sampleCount
+""");
+
+        sb.AppendLine("void main() {");
+        sb.AppendLine("    uint idx = gl_GlobalInvocationID.x;");
+        sb.AppendLine("    uint sampleCount = pc.countInfo.x;");
+        sb.AppendLine("    if (idx >= sampleCount) return;");
+        sb.AppendLine("    vec3 worldOriginF = pc.worldOriginPad.xyz;");
+
+        string ReadCh(int ch) => inputLayout == GraphDataLayout2.Planar
+            ? $"inBuf.inputs[{ch}u * sampleCount + idx]"
+            : $"inBuf.inputs[idx * {Math.Max(1, inCount)}u + {ch}u]";
+
+        string lx = inCount > 0 ? ReadCh(0) : "0.0";
+        string ly = inCount > 1 ? ReadCh(1) : "0.0";
+        string lz = inCount > 2 ? ReadCh(2) : "0.0";
+        sb.AppendLine($"    vec3 lp = vec3({lx}, {ly}, {lz});");
+
+        EmitPointNodes(sb, graph, yFilterMode: 0, indent: "    ",
+            inputExpr: idx => idx switch
             {
-                0 => "lx",
-                1 => "ly",
-                _ => "lz"
-            };
+                0 => "(worldOriginF.x + lp.x)",
+                1 => "(worldOriginF.y + lp.y)",
+                2 => "(worldOriginF.z + lp.z)",
+                _ => ReadCh(idx)
+            },
+            originBufName: "originBuf.origins",
+            originBaseExpr: "0u",
+            localPosName: "lp");
+
+        EmitStoreOutputsGlsl(sb, graph, outputLayout, indent: "    ",
+            baseOffsetExpr: "0u", sampleIdxExpr: "idx", sampleStrideExpr: "sampleCount");
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    private static void EmitStoreOutputsGlsl(
+        StringBuilder sb,
+        CompiledGraph2 graph,
+        GraphDataLayout2 outputLayout,
+        string indent,
+        string baseOffsetExpr,
+        string sampleIdxExpr,
+        string sampleStrideExpr)
+    {
+        int k = graph.OutputCount;
+        var outs = graph.Outputs;
+        if (outputLayout == GraphDataLayout2.Planar)
+        {
+            for (int c = 0; c < k; c++)
+            {
+                string planeOff = c == 0 ? sampleIdxExpr : $"({c}u * {sampleStrideExpr} + {sampleIdxExpr})";
+                string dstIdx = baseOffsetExpr == "0u" ? planeOff : $"({baseOffsetExpr} + {planeOff})";
+                sb.Append(indent).Append("outBuf.values[").Append(dstIdx).Append("] = n").Append(outs[c]).AppendLine(";");
+            }
         }
-        return fallbackVar;
+        else
+        {
+            for (int c = 0; c < k; c++)
+            {
+                string interOff = k == 1 ? sampleIdxExpr : (c == 0 ? $"({sampleIdxExpr} * {k}u)" : $"({sampleIdxExpr} * {k}u + {c}u)");
+                string dstIdx = baseOffsetExpr == "0u" ? interOff : $"({baseOffsetExpr} + {interOff})";
+                sb.Append(indent).Append("outBuf.values[").Append(dstIdx).Append("] = n").Append(outs[c]).AppendLine(";");
+            }
+        }
+    }
+
+    private static void EmitPointNodes(
+        StringBuilder sb,
+        CompiledGraph2 graph,
+        int yFilterMode, // 0=all, 1=Y-invariant only, 2=Y-dependent only
+        string indent,
+        Func<int, string> inputExpr,
+        string originBufName,
+        string originBaseExpr,
+        string localPosName)
+    {
+        var flat = graph.FlatInstructions;
+        var templates = graph.OctaveTemplates;
+        var deps = graph.NodeDependencies;
+
+        for (int i = 0; i < flat.Length; i++)
+        {
+            if (yFilterMode == 1 && (deps[i] & CompiledGraph2.DepY) != 0)
+                continue;
+            if (yFilterMode == 2 && (deps[i] & CompiledGraph2.DepY) == 0)
+                continue;
+
+            ref readonly var n = ref flat[i];
+            sb.Append(indent).Append("float n").Append(i).Append(" = ");
+            switch (n.Op)
+            {
+                case GraphOp2.Constant:
+                    sb.Append(Lit(n.Constant)).AppendLine(";");
+                    break;
+                case GraphOp2.Input:
+                    sb.Append(inputExpr(n.InputIndex)).AppendLine(";");
+                    break;
+                case GraphOp2.Add: sb.Append($"(n{n.A} + n{n.B});\n"); break;
+                case GraphOp2.Subtract: sb.Append($"(n{n.A} - n{n.B});\n"); break;
+                case GraphOp2.Multiply: sb.Append($"(n{n.A} * n{n.B});\n"); break;
+                case GraphOp2.MultiplyAdd: sb.Append($"fma(n{n.A}, n{n.B}, n{n.C});\n"); break;
+                case GraphOp2.Divide: sb.Append($"(n{n.A} / n{n.B});\n"); break;
+                case GraphOp2.Negate: sb.Append($"(-n{n.A});\n"); break;
+                case GraphOp2.Abs: sb.Append($"abs(n{n.A});\n"); break;
+                case GraphOp2.Min: sb.Append($"min(n{n.A}, n{n.B});\n"); break;
+                case GraphOp2.Max: sb.Append($"max(n{n.A}, n{n.B});\n"); break;
+                case GraphOp2.Floor: sb.Append($"floor(n{n.A});\n"); break;
+                case GraphOp2.Sqrt: sb.Append($"sqrt(max(0.0, n{n.A}));\n"); break;
+                case GraphOp2.LessThan: sb.Append($"(n{n.A} < n{n.B} ? 1.0 : 0.0);\n"); break;
+                case GraphOp2.LessThanOrEqual: sb.Append($"(n{n.A} <= n{n.B} ? 1.0 : 0.0);\n"); break;
+                case GraphOp2.GreaterThan: sb.Append($"(n{n.A} > n{n.B} ? 1.0 : 0.0);\n"); break;
+                case GraphOp2.GreaterThanOrEqual: sb.Append($"(n{n.A} >= n{n.B} ? 1.0 : 0.0);\n"); break;
+                case GraphOp2.And: sb.Append($"((n{n.A} != 0.0 && n{n.B} != 0.0) ? 1.0 : 0.0);\n"); break;
+                case GraphOp2.Or: sb.Append($"((n{n.A} != 0.0 || n{n.B} != 0.0) ? 1.0 : 0.0);\n"); break;
+                case GraphOp2.Not: sb.Append($"(n{n.A} == 0.0 ? 1.0 : 0.0);\n"); break;
+                case GraphOp2.Select: sb.Append($"(n{n.A} != 0.0 ? n{n.B} : n{n.C});\n"); break;
+                case GraphOp2.Noise2D:
+                    EmitUnrolledNoiseGlsl(sb, i, is3D: false, in n, templates, indent, originBufName, originBaseExpr, localPosName);
+                    break;
+                default: // Noise3D
+                    EmitUnrolledNoiseGlsl(sb, i, is3D: true, in n, templates, indent, originBufName, originBaseExpr, localPosName);
+                    break;
+            }
+        }
+    }
+
+    private static void EmitUnrolledNoiseGlsl(
+        StringBuilder sb,
+        int nodeId,
+        bool is3D,
+        in CompiledGraph2.FlatInst n,
+        ReadOnlySpan<GraphOctaveTemplate> templates,
+        string indent,
+        string originBufName,
+        string originBaseExpr,
+        string localPosName)
+    {
+        int count = n.OctaveCount;
+        sb.AppendLine("0.0;");
+        if (count == 0) return;
+
+        string cx = n.IsAffineFolded ? $"{localPosName}.x" : $"n{n.A}";
+        string cy = n.IsAffineFolded ? $"{localPosName}.y" : $"n{n.B}";
+        string cz = n.IsAffineFolded ? $"{localPosName}.z" : (is3D ? $"n{n.C}" : "0.0");
+
+        for (int o = 0; o < count; o++)
+        {
+            int slot = n.FirstOctave + o;
+            ref readonly var t = ref templates[slot];
+            sb.Append(indent).AppendLine("{");
+
+            string bpx = "0u", bpy = "0u", bpz = "0u";
+            string fx = "0.0", fy = "0.0", fz = "0.0";
+            if (t.IsAffineFolded)
+            {
+                string slotExpr = originBaseExpr == "0u" ? $"{slot}u" : $"({originBaseExpr} + {slot}u)";
+                sb.Append(indent).Append("    Fn2OctaveOrigin _o = ").Append(originBufName).Append('[').Append(slotExpr).AppendLine("];");
+                bpx = "_o.basePrimed.x"; bpy = "_o.basePrimed.y"; bpz = "_o.basePrimed.z";
+                fx = "_o.frac.x"; fy = "_o.frac.y"; fz = "_o.frac.z";
+            }
+
+            string ux = BuildLinearExpr(cx, cy, cz, t.M00, t.M01, t.M02, t.IsAffineFolded ? fx : null);
+            string uy = BuildLinearExpr(cx, cy, cz, t.M10, t.M11, t.M12, t.IsAffineFolded ? fy : null);
+            string seedLit = $"{unchecked((uint)t.Seed)}u";
+            string hermLit = t.UseHermite ? "true" : "false";
+
+            string call;
+            if (!is3D)
+            {
+                call = t.NoiseType switch
+                {
+                    NoiseType2.Gradient => $"fn2_gradient2({seedLit}, {bpx}, {bpy}, {ux}, {uy}, {hermLit})",
+                    NoiseType2.Simplex => $"fn2_simplex2({seedLit}, {bpx}, {bpy}, {ux}, {uy})",
+                    NoiseType2.Value => $"fn2_value2({seedLit}, {bpx}, {bpy}, {ux}, {uy})",
+                    _ => $"fn2_cellular2({seedLit}, {bpx}, {bpy}, {ux}, {uy})"
+                };
+            }
+            else
+            {
+                string uz = BuildLinearExpr(cx, cy, cz, t.M20, t.M21, t.M22, t.IsAffineFolded ? fz : null);
+                call = t.NoiseType switch
+                {
+                    NoiseType2.Gradient => $"fn2_gradient3({seedLit}, {bpx}, {bpy}, {bpz}, {ux}, {uy}, {uz}, {hermLit})",
+                    NoiseType2.Simplex => $"fn2_simplex3({seedLit}, {bpx}, {bpy}, {bpz}, {ux}, {uy}, {uz})",
+                    NoiseType2.Value => $"fn2_value3({seedLit}, {bpx}, {bpy}, {bpz}, {ux}, {uy}, {uz})",
+                    _ => $"fn2_cellular3({seedLit}, {bpx}, {bpy}, {bpz}, {ux}, {uy}, {uz})"
+                };
+            }
+
+            string shaped;
+            if (t.FractalType == FractalType2.Ridged)
+            {
+                float c = t.ZeroMeanSub ? (1f - FastKernels2.RidgedZeroMeanBias) : 1f;
+                shaped = $"fma(-2.0, abs({call}), {Lit(c)})";
+            }
+            else if (t.FractalType == FractalType2.Billow)
+            {
+                float c = t.ZeroMeanSub ? (-1f + FastKernels2.RidgedZeroMeanBias) : -1f;
+                shaped = $"fma(2.0, abs({call}), {Lit(c)})";
+            }
+            else
+            {
+                shaped = call;
+            }
+
+            if (o == 0)
+            {
+                sb.Append(indent).Append("    n").Append(nodeId).Append(" = ");
+                if (t.Amplitude == 1f) sb.Append(shaped).AppendLine(";");
+                else sb.Append(shaped).Append(" * ").Append(Lit(t.Amplitude)).AppendLine(";");
+            }
+            else
+            {
+                sb.Append(indent).Append("    n").Append(nodeId).Append(" = fma(")
+                    .Append(shaped).Append(", ").Append(Lit(t.Amplitude)).Append(", n").Append(nodeId).AppendLine(");");
+            }
+
+            sb.Append(indent).AppendLine("}");
+        }
+    }
+
+    private static void EmitIntervalNoise2D(
+        StringBuilder sb, int nodeId, in CompiledGraph2.FlatInst n, ReadOnlySpan<GraphOctaveTemplate> templates)
+    {
+        sb.AppendLine("vec2(0.0);");
+        int count = n.OctaveCount;
+        if (count == 0) return;
+
+        string ia = n.IsAffineFolded ? "lx" : $"b{n.A}";
+        string ib = n.IsAffineFolded ? "ly" : $"b{n.B}";
+        string ic = n.IsAffineFolded ? "lz" : "vec2(0.0)";
+        float hardAmp = FastKernels2.HardMaxAmplitude2D(n.NoiseType);
+        float hardLip = FastKernels2.HardLipschitz2D(n.NoiseType);
+
+        sb.AppendLine("    {");
+        sb.AppendLine($"        vec2 ia = {ia}, ib = {ib}, ic = {ic};");
+        sb.AppendLine("        float cx = 0.5 * (ia.x + ia.y), cy = 0.5 * (ib.x + ib.y), cz = 0.5 * (ic.x + ic.y);");
+        sb.AppendLine("        float hx = 0.5 * (ia.y - ia.x), hy = 0.5 * (ib.y - ib.x), hz = 0.5 * (ic.y - ic.x);");
+        sb.AppendLine("        vec2 tot = vec2(0.0);");
+
+        for (int o = 0; o < count; o++)
+        {
+            int slot = n.FirstOctave + o;
+            ref readonly var t = ref templates[slot];
+            sb.AppendLine("        {");
+            string bpx = "0u", bpy = "0u", fx = "0.0", fy = "0.0";
+            if (t.IsAffineFolded)
+            {
+                sb.AppendLine($"            Fn2OctaveOrigin _o = frameBuf.origins[{slot}u];");
+                bpx = "_o.basePrimed.x"; bpy = "_o.basePrimed.y";
+                fx = "_o.frac.x"; fy = "_o.frac.y";
+            }
+
+            string dp0 = BuildAbsDot("hx", "hy", "hz", t.Pre00, t.Pre01, t.Pre02);
+            string dp1 = BuildAbsDot("hx", "hy", "hz", t.Pre10, t.Pre11, t.Pre12);
+            sb.AppendLine($"            float dp0 = {dp0}, dp1 = {dp1};");
+            sb.AppendLine($"            float swing = {Lit(hardLip)} * sqrt(dp0 * dp0 + dp1 * dp1);");
+            sb.AppendLine("            vec2 raw;");
+            sb.AppendLine($"            if (swing >= {Lit(hardAmp)}) raw = vec2(-{Lit(hardAmp)}, {Lit(hardAmp)});");
+            sb.AppendLine("            else {");
+            string ux = BuildLinearExpr("cx", "cy", "cz", t.M00, t.M01, t.M02, t.IsAffineFolded ? fx : null);
+            string uy = BuildLinearExpr("cx", "cy", "cz", t.M10, t.M11, t.M12, t.IsAffineFolded ? fy : null);
+            string seedLit = $"{unchecked((uint)t.Seed)}u";
+            string call = t.NoiseType switch
+            {
+                NoiseType2.Gradient => $"fn2_gradient2({seedLit}, {bpx}, {bpy}, {ux}, {uy}, {(t.UseHermite ? "true" : "false")})",
+                NoiseType2.Simplex => $"fn2_simplex2({seedLit}, {bpx}, {bpy}, {ux}, {uy})",
+                NoiseType2.Value => $"fn2_value2({seedLit}, {bpx}, {bpy}, {ux}, {uy})",
+                _ => $"fn2_cellular2({seedLit}, {bpx}, {bpy}, {ux}, {uy})"
+            };
+            sb.AppendLine($"                float cv = {call};");
+            sb.AppendLine($"                raw = vec2(max(-{Lit(hardAmp)}, cv - swing), min({Lit(hardAmp)}, cv + swing));");
+            sb.AppendLine("            }");
+            sb.AppendLine($"            tot += fn2_shapeInterval(raw, {(uint)t.FractalType}u, {(t.ZeroMeanSub ? "true" : "false")}, {Lit(t.Amplitude)});");
+            sb.AppendLine("        }");
+        }
+
+        sb.AppendLine("        float pad = 2e-4 + max(abs(tot.x), abs(tot.y)) * 1e-4;");
+        sb.AppendLine($"        b{nodeId} = vec2(tot.x - pad, tot.y + pad);");
+        sb.AppendLine("    }");
+    }
+
+    private static void EmitIntervalNoise3D(
+        StringBuilder sb, int nodeId, in CompiledGraph2.FlatInst n, ReadOnlySpan<GraphOctaveTemplate> templates)
+    {
+        sb.AppendLine("vec2(0.0);");
+        int count = n.OctaveCount;
+        if (count == 0) return;
+
+        string ia = n.IsAffineFolded ? "lx" : $"b{n.A}";
+        string ib = n.IsAffineFolded ? "ly" : $"b{n.B}";
+        string ic = n.IsAffineFolded ? "lz" : $"b{n.C}";
+        float hardAmp = FastKernels2.HardMaxAmplitude3D(n.NoiseType);
+        float hardLip = FastKernels2.HardLipschitz3D(n.NoiseType);
+        bool forceEnv = n.ErosionStrength > 0f;
+
+        sb.AppendLine("    {");
+        sb.AppendLine($"        vec2 ia = {ia}, ib = {ib}, ic = {ic};");
+        sb.AppendLine("        float cx = 0.5 * (ia.x + ia.y), cy = 0.5 * (ib.x + ib.y), cz = 0.5 * (ic.x + ic.y);");
+        sb.AppendLine("        float hx = 0.5 * (ia.y - ia.x), hy = 0.5 * (ib.y - ib.x), hz = 0.5 * (ic.y - ic.x);");
+        sb.AppendLine("        vec2 tot = vec2(0.0);");
+
+        for (int o = 0; o < count; o++)
+        {
+            int slot = n.FirstOctave + o;
+            ref readonly var t = ref templates[slot];
+            sb.AppendLine("        {");
+            string bpx = "0u", bpy = "0u", bpz = "0u", fx = "0.0", fy = "0.0", fz = "0.0";
+            if (t.IsAffineFolded)
+            {
+                sb.AppendLine($"            Fn2OctaveOrigin _o = frameBuf.origins[{slot}u];");
+                bpx = "_o.basePrimed.x"; bpy = "_o.basePrimed.y"; bpz = "_o.basePrimed.z";
+                fx = "_o.frac.x"; fy = "_o.frac.y"; fz = "_o.frac.z";
+            }
+
+            string dp0 = BuildAbsDot("hx", "hy", "hz", t.Pre00, t.Pre01, t.Pre02);
+            string dp1 = BuildAbsDot("hx", "hy", "hz", t.Pre10, t.Pre11, t.Pre12);
+            string dp2 = BuildAbsDot("hx", "hy", "hz", t.Pre20, t.Pre21, t.Pre22);
+            sb.AppendLine($"            float dp0 = {dp0}, dp1 = {dp1}, dp2 = {dp2};");
+            sb.AppendLine($"            float swing = {Lit(hardLip)} * sqrt(dp0 * dp0 + dp1 * dp1 + dp2 * dp2);");
+            sb.AppendLine("            vec2 raw;");
+            sb.AppendLine($"            if ({(forceEnv ? "true" : $"swing >= {Lit(hardAmp)}")}) raw = vec2(-{Lit(hardAmp)}, {Lit(hardAmp)});");
+            sb.AppendLine("            else {");
+            string ux = BuildLinearExpr("cx", "cy", "cz", t.M00, t.M01, t.M02, t.IsAffineFolded ? fx : null);
+            string uy = BuildLinearExpr("cx", "cy", "cz", t.M10, t.M11, t.M12, t.IsAffineFolded ? fy : null);
+            string uz = BuildLinearExpr("cx", "cy", "cz", t.M20, t.M21, t.M22, t.IsAffineFolded ? fz : null);
+            string seedLit = $"{unchecked((uint)t.Seed)}u";
+            string call = t.NoiseType switch
+            {
+                NoiseType2.Gradient => $"fn2_gradient3({seedLit}, {bpx}, {bpy}, {bpz}, {ux}, {uy}, {uz}, {(t.UseHermite ? "true" : "false")})",
+                NoiseType2.Simplex => $"fn2_simplex3({seedLit}, {bpx}, {bpy}, {bpz}, {ux}, {uy}, {uz})",
+                NoiseType2.Value => $"fn2_value3({seedLit}, {bpx}, {bpy}, {bpz}, {ux}, {uy}, {uz})",
+                _ => $"fn2_cellular3({seedLit}, {bpx}, {bpy}, {bpz}, {ux}, {uy}, {uz})"
+            };
+            sb.AppendLine($"                float cv = {call};");
+            sb.AppendLine($"                raw = vec2(max(-{Lit(hardAmp)}, cv - swing), min({Lit(hardAmp)}, cv + swing));");
+            sb.AppendLine("            }");
+            sb.AppendLine($"            tot += fn2_shapeInterval(raw, {(uint)t.FractalType}u, {(t.ZeroMeanSub ? "true" : "false")}, {Lit(t.Amplitude)});");
+            sb.AppendLine("        }");
+        }
+
+        sb.AppendLine("        float pad = 2e-4 + max(abs(tot.x), abs(tot.y)) * 1e-4;");
+        sb.AppendLine($"        b{nodeId} = vec2(tot.x - pad, tot.y + pad);");
+        sb.AppendLine("    }");
+    }
+
+    private static string BuildLinearExpr(string vx, string vy, string vz, float m0, float m1, float m2, string? bias)
+    {
+        string? acc = bias;
+        void Add(string v, float m)
+        {
+            if (m == 0f) return;
+            if (acc is null)
+                acc = m == 1f ? v : $"({v} * {Lit(m)})";
+            else
+                acc = $"fma({v}, {Lit(m)}, {acc})";
+        }
+        Add(vz, m2);
+        Add(vy, m1);
+        Add(vx, m0);
+        return acc ?? "0.0";
+    }
+
+    private static string BuildAbsDot(string hx, string hy, string hz, float p0, float p1, float p2)
+    {
+        string? acc = null;
+        void Add(string h, float p)
+        {
+            float ap = MathF.Abs(p);
+            if (ap == 0f) return;
+            string term = ap == 1f ? h : $"({Lit(ap)} * {h})";
+            acc = acc is null ? term : $"({acc} + {term})";
+        }
+        Add(hx, p0);
+        Add(hy, p1);
+        Add(hz, p2);
+        return acc ?? "0.0";
     }
 
     internal static string Lit(float v)
