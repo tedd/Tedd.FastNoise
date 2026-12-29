@@ -212,7 +212,7 @@ densityNoise.Fill(density, region); <span class="comment">// Auto backend</span>
         </table>
       </div>
 
-      <p class="benchmark-method">Bars show median milliseconds per field. Fine marks span the 10th–90th percentiles across 13 timed calls. Each kernel has its own scale. Use the numbers to compare kernels. Parallel timings include scheduling overhead. The benchmark ran at High priority. Other processes used an estimated 38% of CPU capacity on average. <span id="benchmark-machine"></span> <a href="benchmarks.json">Full data and machine details</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-28%20access-matrix-1">Raw observations and reproduction</a>.</p>
+      <p class="benchmark-method">Bars show median milliseconds per field. Fine marks span the 10th–90th percentiles across 13 timed calls. Each kernel has its own scale. Use the numbers to compare kernels. Parallel timings include scheduling overhead. The benchmark ran at High priority. Other processes used an estimated 14.5% of CPU capacity on average. <span id="benchmark-machine"></span> <a href="benchmarks.json">Full data and machine details</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-29%20access-matrix-1">Raw observations and reproduction</a>.</p>
 
       <article class="short-batch">
         <h3>Short 3D point batches</h3>
@@ -238,8 +238,8 @@ densityNoise.Fill(density, region); <span class="comment">// Auto backend</span>
 
       <div class="backend-grid">
         <article class="backend-card reveal"><h3><code>Scalar</code></h3><p>Portable lane width of one. Used explicitly, on non-vector hardware, and for compiled layer stacks containing OpenSimplex2S.</p></article>
-        <article class="backend-card reveal"><h3><code>Simd</code></h3><p>Single-threaded SIMD with gather-free AVX2 gradients, L1-tiled row/cell caches for lattice and cellular kernels, inlined OpenSimplex2 octave loops, and AVX2 OpenSimplex2S bulk fills.</p></article>
-        <article class="backend-card reveal"><h3><code>Parallel</code></h3><p>Zero-allocation L3-aware work pool. Discovers L3 cache domains via <code>GetLogicalProcessorInformationEx</code>, confines shards to the last L3 domain when it fits to avoid Core 0 DPCs and cross-CCD coherence bouncing, and adapts dynamically to workload cost and host load.</p></article>
+        <article class="backend-card reveal"><h3><code>Simd</code></h3><p>Single-threaded SIMD with gather-free AVX2 2D/3D gradients, 3D Y-band Z-slab caching and 4-plane Cellular straddling, L1-tiled cached-cell and X-straddle 2D OpenSimplex2/2S kernels, and uniform-octant low-spill 3D OpenSimplex2S.</p></article>
+        <article class="backend-card reveal"><h3><code>Parallel</code></h3><p>Zero-allocation L3-aware work pool. Discovers L3 cache domains via <code>GetLogicalProcessorInformationEx</code>, confines shards to the last L3 domain when it fits to avoid Core 0 DPCs and cross-CCD coherence bouncing, amortizes 3D stencil halos via coarse Y-bands, and adapts dynamically to workload cost and host load.</p></article>
         <article class="backend-card reveal"><h3><code>Gpu</code></h3><p>The host-buffer enum routes through a registered <code>INoiseAccelerator</code>, falling back to CPU when unavailable. GPU-resident generation uses the separate <code>VulkanNoiseProducer</code> command-buffer API below.</p></article>
       </div>
 
