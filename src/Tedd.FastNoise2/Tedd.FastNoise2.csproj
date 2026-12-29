@@ -15,8 +15,10 @@
     <PackageId>Tedd.FastNoise2</PackageId>
     <Version>2.0.0</Version>
     <Description>Ultra-fast FMA/SIMD procedural noise, analytical derivative &amp; Lipschitz bounds, compiled terrain DAGs, and zero-dense-buffer top-down Tedd.Voxtree Tree64 compilation for real-time raytraced voxel worlds.</Description>
+    <PackageReleaseNotes>Initial 2.0.0 release of Tedd.FastNoise2: FMA/AVX2 SIMD Gradient/Simplex/Value/Cellular kernels with pure-FP32 planetary coordinates, zero-mean LOD fractals, analytical 3D derivatives, interval-bound ProceduralGraph2/CompiledGraph2 with compile-time dead-branch skip bitmasks, and zero-dense-buffer parallel top-down Voxtree64Compiler targeting Tedd.Voxtree 3.3.0 Tree64&lt;ushort&gt;.</PackageReleaseNotes>
     <PackageTags>noise;perlin;simplex;cellular;voxel;octree;64-tree;raytracing;terrain;simd;avx2;fma;lod;voxtree</PackageTags>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>
     <RepositoryUrl>https://github.com/tedd/Tedd.FastNoise.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
@@ -27,8 +29,14 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj" SetConfiguration="Configuration=$(Configuration)" Condition="Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
-    <PackageReference Include="Tedd.Voxtree" Version="3.3.0" Condition="!Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+    <ProjectReference Include="..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj" SetConfiguration="Configuration=$(Configuration)" Condition="'$(UseVoxtreePackage)' != 'true' and Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+    <PackageReference Include="Tedd.Voxtree" Version="3.3.0" Condition="'$(UseVoxtreePackage)' == 'true' or !Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 
   <ItemGroup>

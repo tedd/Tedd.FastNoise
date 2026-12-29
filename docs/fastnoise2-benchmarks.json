@@ -1,0 +1,86 @@
+{
+  "generatedAt": "2026-12-29T15:00:00+01:00",
+  "runtime": ".NET 10.0.16",
+  "cpu": "AMD Ryzen 9 5950X (16C / 32T)",
+  "gpu": "NVIDIA GeForce RTX 4090 (Vulkan, pure FP32)",
+  "scene": "512 chunks (16x2x16 x 64^3 = 134,217,728 voxels, mixed LOD 0/2, overhangs + 3D caves, moving camera)",
+  "method": "DotNetLab 10-block interleaved fresh-process confirmatory comparisons (seed 42) + EventPipe CPU/allocation captures; 576/576 CPU Tree64.Raycast RGBA oracle verification and 100% GPU/CPU voxel parity.",
+  "confirmatory": [
+    {
+      "id": "gpu.full_scene.render_1080p",
+      "label": "Full-Scene 1080p (512 chunks)",
+      "baselineMs": 165.64,
+      "optimizedMs": 0.513,
+      "steadyWallMs": 0.328,
+      "gpuMs": 0.302,
+      "speedup": 323,
+      "geoSpeedup": 345,
+      "fpsConfirmatory": 1950,
+      "fpsGpu": 3311,
+      "pValue": "1.01e-12"
+    },
+    {
+      "id": "gpu.full_scene.render_4k",
+      "label": "Full-Scene Native 4K (512 chunks)",
+      "baselineMs": 726.65,
+      "optimizedMs": 1.176,
+      "steadyWallMs": 0.858,
+      "gpuMs": null,
+      "speedup": 618,
+      "geoSpeedup": 629,
+      "fpsConfirmatory": 850,
+      "fpsGpu": 1166,
+      "pValue": "5.88e-15"
+    },
+    {
+      "id": "gpu.single_chunk.raytrace_1080p",
+      "label": "Single-Chunk 1080p Raytrace (64^3)",
+      "baselineMs": 0.418,
+      "optimizedMs": 0.211,
+      "steadyWallMs": 0.211,
+      "gpuMs": 0.108,
+      "speedup": 1.98,
+      "geoSpeedup": 1.98,
+      "fpsConfirmatory": 4729,
+      "fpsGpu": 9259,
+      "pValue": "3.22e-12"
+    },
+    {
+      "id": "gpu.full_scene.generate_64chunks",
+      "label": "64-Chunk Compacted LOD 0 Gen (RecordBatch)",
+      "baselineMs": 3.223,
+      "optimizedMs": 3.065,
+      "steadyWallMs": 3.044,
+      "gpuMs": 0.938,
+      "speedup": 1.05,
+      "geoSpeedup": 1.05,
+      "chunksPerSecGpu": 68230,
+      "allocBaselineBytes": 161856,
+      "allocOptimizedBytes": 0,
+      "pValue": "0.00015"
+    }
+  ],
+  "progression1080p": [
+    { "stage": "Baseline", "detail": "421 per-chunk dispatches + CPU raygen/upload", "ms": 165.64, "fps": 6.0, "factor": "1.0x" },
+    { "stage": "Pass 1", "detail": "Single-pass VulkanTree64SceneRenderer + VRAM arena", "ms": 24.00, "fps": 41.7, "factor": "6.9x" },
+    { "stage": "Pass 2", "detail": "GPU push-constant raygen + 8x8 tiles + RGBA8", "ms": 3.69, "fps": 271, "factor": "44.9x" },
+    { "stage": "Pass 3", "detail": "Register-resident 3-level 4x4x4 DDA (fast-64)", "ms": 1.30, "fps": 769, "factor": "127x" },
+    { "stage": "Pass 4B", "detail": "Zero-local-memory _cameraFast64Pipeline + 0 B submit", "ms": 0.460, "fps": 2174, "factor": "360x" },
+    { "stage": "Pass 5A", "detail": "GPU bottom-up collapse & live compaction (~2.8x smaller)", "ms": 0.370, "fps": 2703, "factor": "448x" },
+    { "stage": "Pass 6", "detail": "16B uvec4 1-voxel-tight occupied sub-AABB culling", "ms": 0.328, "fps": 3053, "factor": "505x (0.302 ms GPU)" }
+  ],
+  "shadows1080p": [
+    { "view": "Benchmark Frame 0 + Sun Shadows", "gpuMs": 0.457, "fps": 2189 },
+    { "view": "Orbit Frame 96 (Peaks & Lake) + Sun Shadows", "gpuMs": 0.446, "fps": 2240 },
+    { "view": "Low-Altitude Valley Close-Up + Sun Shadows", "gpuMs": 0.301, "fps": 3328 }
+  ],
+  "eventPipeAlloc": {
+    "baselineMb": 103.58,
+    "optimizedMb": 0.60,
+    "reductionPct": 99.51,
+    "gcBaseline": 6,
+    "gcOptimized": 0,
+    "maxPauseBaselineMs": 10.13,
+    "maxPauseOptimizedMs": 0.527
+  }
+}

@@ -33,17 +33,32 @@ noise.Fill(density, new GridRegion3D(chunkX * 16, 0, chunkZ * 16, 16, 256, 16));
 
 ## Install
 
+### FastNoise2 (FMA/AVX2, Top-Down `Tree64` & Real-Time Vulkan Raytracing)
+
+```bash
+dotnet add package Tedd.FastNoise2
+dotnet add package Tedd.FastNoise2.Gpu
+```
+
+`Tedd.FastNoise2` adds FMA/AVX2 noise kernels with pure-`FP32` planetary coordinates, analytical 3D
+derivatives, zero-mean LOD fractals, interval-bound `ProceduralGraph2` DAGs, and zero-dense-buffer
+top-down `Tedd.Voxtree` `Tree64<ushort>` compilation. `Tedd.FastNoise2.Gpu` adds pure-`FP32` Vulkan
+compute noise (no `shaderFloat64`), wave-batched GPU `Tree64` generation with bottom-up collapse
+and compaction, and the `VulkanTree64SceneRenderer` multi-chunk DDA raytracer.
+
+### FastNoise v1 (FastNoiseLite-Compatible Bit-Exact CPU & 4³ Brick GPU)
+
 ```bash
 dotnet add package Tedd.FastNoise
 ```
 
-For Vulkan compute generation into GPU buffers:
+For v1 Vulkan compute generation into GPU buffers:
 
 ```bash
 dotnet add package Tedd.FastNoise.Gpu
 ```
 
-The GPU package includes the CPU library as a dependency. The CPU package needs no graphics driver.
+The GPU packages include their respective CPU library as a dependency. The CPU packages need no graphics driver.
 
 Targets .NET 10. Optional .NET 11 preview validation uses `-p:EnableNet11=true` until it ships.
 
@@ -378,6 +393,43 @@ that happens.
 
 ---
 
+## FastNoise2 & Real-Time Vulkan `Tree64` GPU Benchmarks
+
+`Tedd.FastNoise2` and `Tedd.FastNoise2.Gpu` (`2.0.0`) share the 32-bit word-aligned `Tedd.Voxtree`
+`Tree64<ushort>` binary layout across CPU, disk, and VRAM. Both CPU AVX2 kernels and pure-`FP32`
+Vulkan compute shaders evaluate identical procedural terrain recipes to within `~1e-4` millions of
+voxels from `(0, 0, 0)` without `shaderFloat64`.
+
+### Live Vulkan GPU — 10-Block Fresh-Process Confirmatory Results (NVIDIA GeForce RTX 4090, .NET 10.0.16)
+
+Full-scene workload: **`16 × 2 × 16 = 512` chunks of `64³` voxels (`1,024 × 128 × 1,024` = `134,217,728` voxels)**
+with hills, alpine ridges, 3D overhangs, carved 3D caves, mixed LOD 0/2, and a moving orbit camera
+verified `576/576` (`100.00%`) against an independent CPU `Tree64<ushort>.Raycast` oracle
+([full methodology and pass breakdown](Research/2026-12-29%20fastnoise2-gpu-renderer/README.md)):
+
+| Scenario | Baseline Mean | Confirmatory Mean | Steady-State / Pure GPU | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| **`gpu.full_scene.render_1080p`** *(512 chunks, `1920×1080`)* | `165.64 ms` (`6.04 FPS`) | **`0.513 ms` (`1,950 FPS`)** | `0.328 ms` wall · **`0.302 ms` GPU (`3,311 FPS`)** | **`323×` mean** (`345×` geo) |
+| **`gpu.full_scene.render_4k`** *(512 chunks, `3840×2160`)* | `726.65 ms` (`1.38 FPS`) | **`1.176 ms` (`850 FPS`)** | **`0.858 ms` wall (`1,166 FPS`)** | **`618×` mean** (`629×` geo) |
+| **`gpu.single_chunk.raytrace_1080p`** *(`64³`, `2.07M` rays)* | `0.418 ms` (`2,392 FPS`) | **`0.211 ms` (`4,729 FPS`)** | **`0.108 ms` GPU** | **`1.98×`** |
+| **`gpu.full_scene.generate_64chunks`** *(LOD 0 + collapse/compact)* | `3.223 ms` (`161.9 KB/op`) | **`3.065 ms` (`0.05 B/op`)** | **`0.938 ms` GPU (`68,230 chunks/s`, `17.9 GVoxels/s`)** | **`~2.8×` smaller trees** · `-18.1%` CPU |
+
+- **Directional Sun Shadows (`Flags = 1`, 1080p full scene):** `0.457 ms` GPU (`2,189 FPS`) on benchmark frame 0, `0.446 ms` GPU (`2,240 FPS`) on orbit frame 96.
+- **EventPipe Allocations & GC:** `103.58 MB → 0.60 MB` sampled allocations (`-99.51%`), `6 → 0` GC cycles, max GC pause `10.13 ms → 0.527 ms` (`-94.8%`).
+
+### CPU `FastNoise2` Top-Down Sparse `Tree64<ushort>` & 3D Volume Throughput (Ryzen 9 5950X, 32 Threads)
+
+| Workload | Baseline (`Tedd.FastNoise` v1) | `Tedd.FastNoise2` | Speedup |
+| --- | ---: | ---: | ---: |
+| Top-down `64³` Terrain + Overhangs + 3D Caves (LOD 0 / `1³`) | `3.696 ms` *(dense → Octree)* | **`3.463 ms`** *(zero dense buffer)* | **`1.1×`** |
+| Top-down `64³` Terrain + Overhangs + 3D Caves (LOD 2 / `4³`) | `3.696 ms` (`55,854 B`) | **`0.275 ms` (`4,208 B`)** | **`13.4×`** (`13.3×` smaller) |
+| Top-down `64³` Empty sky chunk (`O(1)` root collapse) | `3.696 ms` | **`0.215 ms` (`16 B`)** | **`17.2×`** |
+| 3D `16×256×16` fBm ×4 at `X, Z = 5,000,100` (`Gradient` rotated, 32T) | `0.762 ms` (`OpenSimplex2`) | **`0.236 ms`** (`1.219 ms` 1T) | **`3.2×`** |
+| 3D `16×256×16` fBm ×4 at `X, Z = 5,000,100` (`Gradient` axis-aligned, 32T) | `0.762 ms` (`OpenSimplex2`) | **`0.147 ms`** (`0.458 ms` 1T) | **`5.2×`** |
+| 3D `16×256×16` fBm ×4 at `X, Z = 5,000,100` (`Value`, 32T) | `0.762 ms` (`OpenSimplex2`) | **`0.061 ms`** (`0.292 ms` 1T) | **`12.5×`** |
+
+---
+
 ## Performance
 
 The [CPU benchmark graphs](https://tedd.no/Tedd.FastNoise/#benchmarks) compare point loops and
@@ -491,10 +543,14 @@ dotnet run -c Release --project src/Tedd.FastNoise.Designer
 ## How the repository is laid out
 
 ```
-src/Tedd.FastNoise/            the library
-src/Tedd.FastNoise.Gpu/        optional Vulkan noise and compact voxel producer
-src/Tedd.FastNoise.Gpu.Tests/  shader compilation, GPU agreement and payload tests
-src/Tedd.FastNoise.Tests/      xUnit, including the vendored reference used as the oracle
+src/Tedd.FastNoise/            v1 bit-identical CPU noise library
+src/Tedd.FastNoise.Gpu/        v1 Vulkan noise and 4³ packed brick producer
+src/Tedd.FastNoise.Gpu.Tests/  v1 shader compilation, GPU agreement and payload tests
+src/Tedd.FastNoise.Tests/      v1 xUnit suite, including vendored FastNoiseLite oracle
+src/Tedd.FastNoise2/           FastNoise2 FMA/AVX2 noise, ProceduralGraph2, and top-down Tree64 compiler
+src/Tedd.FastNoise2.Gpu/       pure-FP32 Vulkan noise, wave-batched Tree64 producer, and multi-chunk raytracer
+src/Tedd.FastNoise2.Tests/     FastNoise2 CPU, derivative, interval-bound, and Tree64 compiler tests
+src/Tedd.FastNoise2.Gpu.Tests/ FastNoise2 SPIR-V and live Vulkan GPU parity & scene renderer tests
 src/Tedd.FastNoise.Benchmark/  BenchmarkDotNet
 src/Tedd.FastNoise.Designer/   the WPF designer
 src/Tedd.FastNoise.Designer.Tests/  Windows-only designer geometry tests
@@ -539,10 +595,13 @@ the source changes. Binary sample payloads remain local.
 Pushes and pull requests do not start hosted tests. Routine validation and sample generation run
 locally; the deployment workflows only package and publish.
 
-Manually dispatch `nuget-publish.yml` from the **`deploy`** branch to ship:
+Pushing `main` to **`deploy`** automatically publishes:
 
-- matching versions of `Tedd.FastNoise` and `Tedd.FastNoise.Gpu`, using GitHub OIDC trusted publishing
-- a GitHub release carrying the self-contained Windows designer
+- matching `1.0.x` versions of `Tedd.FastNoise` and `Tedd.FastNoise.Gpu`, plus matching `2.0.x`
+  versions of `Tedd.FastNoise2` and `Tedd.FastNoise2.Gpu`, using GitHub OIDC trusted publishing
+- the GitHub Pages site from `docs/` whenever `docs/**` changes
+- (on manual `workflow_dispatch` with `include_designer`) a GitHub release carrying the
+  self-contained Windows designer
 
 `pages.yml` publishes the committed `docs/` files when documentation changes reach **`deploy`**.
 It installs no .NET or Vulkan runtime and generates no samples on hosted runners. Documentation

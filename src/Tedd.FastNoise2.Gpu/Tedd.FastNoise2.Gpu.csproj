@@ -6,24 +6,30 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>Tedd.FastNoise2.Gpu</PackageId>
     <Version>2.0.0</Version>
-    <Description>Pure-FP32 fast-math Vulkan compute noise, top-down GPU Tree64 sparse voxel terrain compiler, and hierarchical 64-tree GPU raytracer.</Description>
+    <Description>Pure-FP32 fast-math Vulkan compute noise, wave-batched top-down GPU Tree64 sparse voxel terrain compiler with bottom-up collapse &amp; compaction, and real-time multi-chunk hierarchical 64-tree GPU raytracer.</Description>
+    <PackageReleaseNotes>Initial 2.0.0 release of Tedd.FastNoise2.Gpu: pure-FP32 Vulkan compute noise (VulkanNoiseProducer2), wave-batched GPU Tree64 producer with bottom-up empty/uniform collapse, live compaction (~2.8x smaller trees), and zero-allocation staging (VulkanTree64Producer.RecordBatch, 68,230 chunks/s on RTX 4090), register-resident single-chunk DDA raytracer (VulkanTree64RayTracer), and multi-chunk arena scene renderer with 1-voxel-tight sub-AABB culling and directional sun shadows (VulkanTree64SceneRenderer, 323x-618x faster than multi-dispatch baseline, 3,311 FPS GPU at 1080p / 1,166 FPS steady-state at 4K on a 512-chunk 134.2M-voxel scene).</PackageReleaseNotes>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>
     <RepositoryUrl>https://github.com/tedd/Tedd.FastNoise.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>noise;vulkan;gpu;compute;voxel;64-tree;raytracing;voxtree;lod;terrain</PackageTags>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Tedd.FastNoise2\Tedd.FastNoise2.csproj" />
-    <ProjectReference Include="..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj" SetConfiguration="Configuration=$(Configuration)" Condition="Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
-    <PackageReference Include="Tedd.Voxtree" Version="3.3.0" Condition="!Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+    <ProjectReference Include="..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj" SetConfiguration="Configuration=$(Configuration)" Condition="'$(UseVoxtreePackage)' != 'true' and Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+    <PackageReference Include="Tedd.Voxtree" Version="3.3.0" Condition="'$(UseVoxtreePackage)' == 'true' or !Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
     <PackageReference Include="Silk.NET.Vulkan" Version="2.23.0" />
     <PackageReference Include="Silk.NET.Shaderc" Version="2.23.0" />
     <PackageReference Include="Silk.NET.Shaderc.Native" Version="2.23.0" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
     <InternalsVisibleTo Include="Tedd.FastNoise2.Gpu.Tests" />
   </ItemGroup>
 

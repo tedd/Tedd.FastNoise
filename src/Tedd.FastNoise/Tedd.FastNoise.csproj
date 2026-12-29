@@ -23,7 +23,7 @@
     <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>
     <RepositoryUrl>https://github.com/tedd/Tedd.FastNoise.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageReleaseNotes>Round 2 CPU throughput release (100% bit-identical IEEE-754 output, zero managed allocations per fill): adds 3D Y-band Z-slab cross-slice caching, gather-free Perlin3D, and 4-plane Cellular straddling (up to 12.25x-18.86x SIMD / 3.98x-8.95x parallel over v1.0.17 on 3D ValueCubic, 3.32x SIMD on 3D Value, 2.14x SIMD on 3D Perlin, 1.50x on 3D Cellular); adds coarse 4-row Y-band parallel chunking for 3D ValueCubic halo amortization (up to 1,177x faster than point loops); adds octave-outer L1-tiled VPTEST cached-cell and branchless X-straddle 2D OpenSimplex2 and OpenSimplex2S kernels (up to 1.76x on 2D OpenSimplex2S, 1.35x on 2D OpenSimplex2) plus uniform-octant low-spill 3D OpenSimplex2S; and adds direct compile-time AVX2 OpenSimplex2 single/fBm/ridged calls and contiguous AVX loads/stores in CompiledProceduralGraph.</PackageReleaseNotes>
+    <PackageReleaseNotes>Documentation and release alignment alongside the new Tedd.FastNoise2 / Tedd.FastNoise2.Gpu 2.0.0 packages. Tedd.FastNoise 1.0.x CPU kernels and bit-identical IEEE-754 output are unchanged from 1.0.18.</PackageReleaseNotes>
 
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>

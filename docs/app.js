@@ -98,3 +98,57 @@ if (benchmarkData && benchmarkGraphs) {
   fractalSelect.addEventListener("change", renderBenchmarks);
   renderBenchmarks();
 }
+
+const fn2Data = window.fastNoise2Benchmarks;
+const fn2Container = document.getElementById("fn2-progression");
+if (fn2Data && fn2Container) {
+  const scaleSelect = document.getElementById("fn2-scale-select");
+  const rows = fn2Data.progression1080p;
+  const maxMs = Math.max(...rows.map((r) => r.ms));
+  const minLog = Math.log10(0.15);
+  const maxLog = Math.log10(maxMs * 1.15);
+
+  function renderFn2Progression() {
+    fn2Container.replaceChildren();
+    const useLog = !scaleSelect || scaleSelect.value === "log";
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const pct = useLog
+        ? Math.max(4, Math.min(100, ((Math.log10(r.ms) - minLog) / (maxLog - minLog)) * 100))
+        : Math.max(0.8, (r.ms / maxMs) * 100);
+
+      const rowEl = document.createElement("div");
+      rowEl.className = "fn2-stage-row";
+
+      const meta = document.createElement("div");
+      meta.className = "fn2-stage-meta";
+      const strong = document.createElement("strong");
+      strong.textContent = r.stage;
+      const span = document.createElement("span");
+      span.textContent = r.detail;
+      meta.append(strong, span);
+
+      const track = document.createElement("div");
+      track.className = "fn2-stage-track";
+      track.setAttribute("aria-hidden", "true");
+      const bar = document.createElement("span");
+      bar.className = "fn2-stage-bar" + (i === 0 ? " baseline" : i === rows.length - 1 ? " final" : "");
+      bar.style.width = `${pct.toFixed(2)}%`;
+      track.append(bar);
+
+      const val = document.createElement("div");
+      val.className = "fn2-stage-val";
+      val.textContent = `${r.ms < 1 ? r.ms.toFixed(3) : r.ms < 10 ? r.ms.toFixed(2) : r.ms.toFixed(1)} ms`;
+      const sub = document.createElement("small");
+      sub.textContent = `${r.fps >= 100 ? Math.round(r.fps).toLocaleString() : r.fps.toFixed(1)} FPS · ${r.factor}`;
+      val.append(sub);
+
+      rowEl.append(meta, track, val);
+      fn2Container.append(rowEl);
+    }
+  }
+
+  if (scaleSelect) scaleSelect.addEventListener("change", renderFn2Progression);
+  renderFn2Progression();
+}

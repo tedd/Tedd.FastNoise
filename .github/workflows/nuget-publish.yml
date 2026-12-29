@@ -1,6 +1,6 @@
 name: Deploy
 
-# A push to deploy publishes both NuGet packages after validation.
+# A push to deploy publishes all NuGet packages (v1 and FastNoise2) after validation.
 # Manual runs can still build the optional designer, but cannot publish NuGet.
 # Pages publishes independently when the deploy branch changes.
 on:
@@ -28,6 +28,7 @@ jobs:
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      version2: ${{ steps.version.outputs.version2 }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -38,39 +39,63 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $projectPath = 'src/Tedd.FastNoise/Tedd.FastNoise.csproj'
-          $project = [xml](Get-Content -LiteralPath $projectPath)
-          $versionNode = $project.SelectSingleNode('/Project/PropertyGroup/Version')
-          if ($null -eq $versionNode) {
-            throw "No Version element found in $projectPath."
-          }
+          function Get-NextPatchVersion {
+            param(
+              [string]$ProjectPath,
+              [string[]]$PackageIds
+            )
+            $project = [xml](Get-Content -LiteralPath $ProjectPath)
+            $versionNode = $project.SelectSingleNode('/Project/PropertyGroup/Version')
+            if ($null -eq $versionNode) {
+              throw "No Version element found in $ProjectPath."
+            }
 
-          $baseVersion = [version]$versionNode.InnerText
-          # Keep versions monotonic across workflow renames and partially published releases.
-          # Rerunning only the publish job reuses the frozen package artifacts and version.
-          $nextPatch = $baseVersion.Build
-          foreach ($id in @('tedd.fastnoise', 'tedd.fastnoise.gpu')) {
-            $published = Invoke-RestMethod -Uri "https://api.nuget.org/v3-flatcontainer/$id/index.json"
-            foreach ($text in $published.versions) {
-              if ($text -notmatch '^\d+\.\d+\.\d+$') { continue }
-              $version = [version]$text
-              if ($version.Major -eq $baseVersion.Major -and $version.Minor -eq $baseVersion.Minor) {
-                $nextPatch = [Math]::Max($nextPatch, $version.Build + 1)
+            $baseVersion = [version]$versionNode.InnerText
+            # Keep versions monotonic across workflow renames and partially published releases.
+            # Rerunning only the publish job reuses the frozen package artifacts and version.
+            $nextPatch = $baseVersion.Build
+            foreach ($id in $PackageIds) {
+              try {
+                $published = Invoke-RestMethod -Uri "https://api.nuget.org/v3-flatcontainer/$id/index.json"
+                foreach ($text in $published.versions) {
+                  if ($text -notmatch '^\d+\.\d+\.\d+$') { continue }
+                  $version = [version]$text
+                  if ($version.Major -eq $baseVersion.Major -and $version.Minor -eq $baseVersion.Minor) {
+                    $nextPatch = [Math]::Max($nextPatch, $version.Build + 1)
+                  }
+                }
+              } catch {
+                $statusCode = $_.Exception.Response.StatusCode.value__
+                if ($statusCode -ne 404) { throw }
+                Write-Host "Package $id not yet published on NuGet.org; starting at $baseVersion"
               }
             }
+            return ('{0}.{1}.{2}' -f $baseVersion.Major, $baseVersion.Minor, $nextPatch)
           }
-          $packageVersion = '{0}.{1}.{2}' -f $baseVersion.Major, $baseVersion.Minor, $nextPatch
-          $versionNode.InnerText = $packageVersion
-          $project.Save((Resolve-Path -LiteralPath $projectPath))
-          $gpuPath = 'src/Tedd.FastNoise.Gpu/Tedd.FastNoise.Gpu.csproj'
-          $gpuProject = [xml](Get-Content -LiteralPath $gpuPath)
-          $gpuProject.SelectSingleNode('/Project/PropertyGroup/Version').InnerText = $packageVersion
-          $gpuProject.Save((Resolve-Path -LiteralPath $gpuPath))
-          "version=$packageVersion" >> $env:GITHUB_OUTPUT
-          Write-Host "Publishing Tedd.FastNoise $packageVersion"
+
+          function Set-ProjectVersion {
+            param([string]$ProjectPath, [string]$Version)
+            $proj = [xml](Get-Content -LiteralPath $ProjectPath)
+            $proj.SelectSingleNode('/Project/PropertyGroup/Version').InnerText = $Version
+            $proj.Save((Resolve-Path -LiteralPath $ProjectPath))
+          }
+
+          $v1Version = Get-NextPatchVersion -ProjectPath 'src/Tedd.FastNoise/Tedd.FastNoise.csproj' -PackageIds @('tedd.fastnoise', 'tedd.fastnoise.gpu')
+          Set-ProjectVersion 'src/Tedd.FastNoise/Tedd.FastNoise.csproj' $v1Version
+          Set-ProjectVersion 'src/Tedd.FastNoise.Gpu/Tedd.FastNoise.Gpu.csproj' $v1Version
+
+          $v2Version = Get-NextPatchVersion -ProjectPath 'src/Tedd.FastNoise2/Tedd.FastNoise2.csproj' -PackageIds @('tedd.fastnoise2', 'tedd.fastnoise2.gpu')
+          Set-ProjectVersion 'src/Tedd.FastNoise2/Tedd.FastNoise2.csproj' $v2Version
+          Set-ProjectVersion 'src/Tedd.FastNoise2.Gpu/Tedd.FastNoise2.Gpu.csproj' $v2Version
+
+          "version=$v1Version" >> $env:GITHUB_OUTPUT
+          "version2=$v2Version" >> $env:GITHUB_OUTPUT
+          Write-Host "Publishing Tedd.FastNoise $v1Version and Tedd.FastNoise2 $v2Version"
 
       - run: dotnet pack src/Tedd.FastNoise -c Release -o artifacts/packages
       - run: dotnet pack src/Tedd.FastNoise.Gpu -c Release -o artifacts/packages
+      - run: dotnet pack src/Tedd.FastNoise2 -c Release -o artifacts/packages
+      - run: dotnet pack src/Tedd.FastNoise2.Gpu -c Release -o artifacts/packages
 
       # Self-contained so the download runs on a machine with no .NET installed,
       # which is the whole point of shipping a designer to people evaluating the library.
@@ -131,10 +156,17 @@ jobs:
         env:
           NUGET_KEY: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
           PACKAGE_VERSION: ${{ needs.package.outputs.version }}
+          PACKAGE_VERSION2: ${{ needs.package.outputs.version2 }}
         run: |
-          foreach ($id in @('Tedd.FastNoise', 'Tedd.FastNoise.Gpu')) {
+          $packages = @(
+            @{ Id = 'Tedd.FastNoise'; Version = $env:PACKAGE_VERSION },
+            @{ Id = 'Tedd.FastNoise.Gpu'; Version = $env:PACKAGE_VERSION },
+            @{ Id = 'Tedd.FastNoise2'; Version = $env:PACKAGE_VERSION2 },
+            @{ Id = 'Tedd.FastNoise2.Gpu'; Version = $env:PACKAGE_VERSION2 }
+          )
+          foreach ($entry in $packages) {
             foreach ($extension in @('nupkg', 'snupkg')) {
-              $package = Get-Item -LiteralPath "artifacts/packages/$id.$env:PACKAGE_VERSION.$extension"
+              $package = Get-Item -LiteralPath "artifacts/packages/$($entry.Id).$($entry.Version).$extension"
               dotnet nuget push $package.FullName --source https://api.nuget.org/v3/index.json --api-key $env:NUGET_KEY --skip-duplicate
               if ($LASTEXITCODE -ne 0) { throw "Publishing $($package.Name) failed." }
             }
@@ -144,14 +176,17 @@ jobs:
         shell: pwsh
         env:
           PACKAGE_VERSION: ${{ needs.package.outputs.version }}
+          PACKAGE_VERSION2: ${{ needs.package.outputs.version2 }}
         run: |
-          $tag = "v$env:PACKAGE_VERSION"
-          if (-not (git tag --list $tag)) {
-            git tag $tag
-            if ($LASTEXITCODE -ne 0) { throw "Creating $tag failed." }
+          foreach ($ver in @($env:PACKAGE_VERSION, $env:PACKAGE_VERSION2)) {
+            $tag = "v$ver"
+            if (-not (git tag --list $tag)) {
+              git tag $tag
+              if ($LASTEXITCODE -ne 0) { throw "Creating $tag failed." }
+            }
+            git push origin $tag
+            if ($LASTEXITCODE -ne 0) { throw "Pushing $tag failed." }
           }
-          git push origin $tag
-          if ($LASTEXITCODE -ne 0) { throw "Pushing $tag failed." }
 
   release:
     name: publish the app

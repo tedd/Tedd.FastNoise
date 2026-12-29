@@ -6,7 +6,7 @@
     <PackageId>Tedd.FastNoise.Gpu</PackageId>
     <Version>1.0.0</Version>
     <Description>Vulkan compute noise and GPU-resident brick voxel terrain generation.</Description>
-    <PackageReleaseNotes>Updates the Tedd.FastNoise dependency with Round 2 CPU optimizations: 3D Y-band Z-slab caching, gather-free Perlin3D, 4-plane Cellular straddling, coarse 3D ValueCubic Y-band chunking, L1-tiled cached-cell/X-straddle 2D OpenSimplex2/2S, uniform-octant low-spill 3D OpenSimplex2S, and direct AVX2 fBm/ridged calls in CompiledProceduralGraph. Vulkan kernels are unchanged.</PackageReleaseNotes>
+    <PackageReleaseNotes>Release alignment alongside Tedd.FastNoise 1.0.19 and the new Tedd.FastNoise2 / Tedd.FastNoise2.Gpu 2.0.0 packages. Vulkan v1 kernels are unchanged.</PackageReleaseNotes>
     <PackageLicenseExpression>Apache-2.0 AND MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/tedd/Tedd.FastNoise</PackageProjectUrl>

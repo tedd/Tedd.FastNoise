@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7faf9">
-  <meta name="description" content="Compose procedural terrain algorithms with mathematical folding, scalar/SIMD CPU execution and runtime-specialized Vulkan kernels for GPU-resident planetary terrain.">
-  <title>Tedd.FastNoise — deterministic bulk noise for .NET</title>
+  <meta name="description" content="Deterministic bulk CPU noise (Tedd.FastNoise) plus FMA/AVX2 FastNoise2, top-down Tree64 voxel compilation, and 3,300+ FPS pure-FP32 Vulkan GPU voxel raytracing for .NET 10.">
+  <title>Tedd.FastNoise &amp; FastNoise2 — bulk CPU noise and real-time Vulkan voxel rendering for .NET</title>
   <link rel="icon" href="assets/noise-mark.svg" type="image/svg+xml">
   <script>document.documentElement.classList.add('js')</script>
   <link rel="stylesheet" href="style.css">
   <script src="benchmarks-data.js" defer></script>
+  <script src="fastnoise2-benchmarks-data.js" defer></script>
   <script src="app.js" defer></script>
   <link rel="stylesheet" href="https://tedd.no/shared/project.css">
   <script src="https://tedd.no/shared/project.js"></script>
@@ -23,6 +24,7 @@
       <span>TEDD<span class="brand-slash">/</span>FASTNOISE</span>
     </a>
     <nav aria-label="Primary navigation">
+      <a href="#fastnoise2">FastNoise2</a>
       <a href="#algorithms">Algorithms</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#gpu">GPU terrain</a>
@@ -45,10 +47,10 @@
           <a class="button secondary" href="https://github.com/tedd/Tedd.FastNoise">Read the source</a>
         </div>
         <ul class="hero-checks" aria-label="Library properties">
-          <li>OpenSimplex2, Perlin, Value, and Cellular kernels</li>
-          <li>fBm, ridged, and ping-pong fractals</li>
-          <li>Mathematical folding and sample-aware level of detail</li>
-          <li>GPU-resident noise fields and compact voxel bricks</li>
+          <li>OpenSimplex2, Perlin, Value, and Cellular kernels (bit-exact v1)</li>
+          <li><strong>FastNoise2:</strong> FMA/AVX2 kernels, zero-mean LOD fractals &amp; interval-bound DAGs</li>
+          <li>Zero-dense-buffer top-down <code>Tree64&lt;ushort&gt;</code> voxel compilation (CPU &amp; Vulkan)</li>
+          <li><strong>3,311 FPS GPU (1080p) / 1,166 FPS (4K)</strong> on 512 chunks (134.2M voxels)</li>
         </ul>
       </div>
 
@@ -60,10 +62,177 @@
     </section>
 
     <section class="proof-strip" aria-label="Implementation summary">
-      <p><strong>6 kernels</strong><span>OpenSimplex2/S, Perlin, Value/Cubic, Cellular</span></p>
-      <p><strong>2D + 3D</strong><span>Single samples, grids, and volumes</span></p>
-      <p><strong>X-fastest</strong><span>Contiguous output and vector lanes</span></p>
-      <p><strong>Exact equality</strong><span>Scalar, SIMD, parallel, x86, and ARM</span></p>
+      <p><strong>3,311 FPS GPU</strong><span>FastNoise2 1080p full 512-chunk scene (0.302 ms RTX 4090)</span></p>
+      <p><strong>68,230 chunks/s</strong><span>Wave-batched GPU Tree64 LOD 0 generation (17.9 GVoxels/s)</span></p>
+      <p><strong>6 v1 kernels</strong><span>Bit-exact across scalar, SIMD, parallel, x86, and ARM</span></p>
+      <p><strong>Pure FP32 GPU</strong><span>Planetary precision to ~1e-4 without shaderFloat64</span></p>
+    </section>
+
+    <section class="fastnoise2 section-shell" id="fastnoise2">
+      <div class="section-intro reveal">
+        <div>
+          <p class="eyebrow">New · Tedd.FastNoise2 &amp; Tedd.FastNoise2.Gpu 2.0</p>
+          <h2>Real-time <code>Tree64</code> worlds.<br>323× faster on GPU.</h2>
+        </div>
+        <p><code>Tedd.FastNoise2</code> pairs FMA/AVX2 noise, zero-mean LOD fractals, analytical 3D derivatives, and interval-bound expression graphs (<code>ProceduralGraph2</code>) with direct top-down <code>Tedd.Voxtree</code> <code>Tree64&lt;ushort&gt;</code> compilation—sharing the exact 32-bit word-aligned binary layout across CPU, disk, and pure-<code>FP32</code> Vulkan compute.</p>
+      </div>
+
+      <div class="fn2-kpi-strip reveal" aria-label="FastNoise2 RTX 4090 confirmatory highlights">
+        <article class="fn2-kpi">
+          <span>Full scene · 1920×1080</span>
+          <strong>323× faster</strong>
+          <p><code>165.64 ms → 0.513 ms</code> (1,950 FPS confirmatory; <strong>0.302 ms / 3,311 FPS</strong> pure GPU)</p>
+        </article>
+        <article class="fn2-kpi">
+          <span>Full scene · native 4K</span>
+          <strong>618× faster</strong>
+          <p><code>726.65 ms → 1.176 ms</code> (850 FPS confirmatory; <strong>0.858 ms / 1,166 FPS</strong> steady-state)</p>
+        </article>
+        <article class="fn2-kpi">
+          <span>GPU Tree64 generation</span>
+          <strong>68,230 chunks/s</strong>
+          <p><code>0.938 ms</code> GPU wave-batched 64×<code>64³</code> compacted chunks (<strong>17.9 GVoxels/s</strong>, <code>0 B/op</code>)</p>
+        </article>
+        <article class="fn2-kpi">
+          <span>EventPipe allocations</span>
+          <strong>−99.51%</strong>
+          <p><code>103.58 MB → 0.60 MB</code> sampled allocations, <code>6 → 0</code> GC cycles, max pause <code>−94.8%</code></p>
+        </article>
+      </div>
+
+      <div class="gpu-samples fn2-gallery">
+        <figure class="reveal">
+          <img src="gallery/fn2-scene-1080p.png" width="1920" height="1080" alt="Full 512-chunk 134.2 million voxel procedural terrain rendered at 1080p in 0.302 ms on an RTX 4090" loading="lazy">
+          <figcaption><strong>Primary rays · 0.302 ms GPU (3,311 FPS)</strong><span>512 chunks (1,024×128×1,024 = 134.2M voxels), mixed LOD 0/2, 576/576 exact CPU oracle RGBA match.</span></figcaption>
+        </figure>
+        <figure class="reveal">
+          <img src="gallery/fn2-scene-shadows-1080p.png" width="1920" height="1080" alt="Same 512-chunk voxel terrain rendered at 1080p with real-time directional sun shadows in 0.457 ms GPU" loading="lazy">
+          <figcaption><strong>Directional sun shadows · 0.457 ms GPU (2,189 FPS)</strong><span>Primary + hard shadow ray per pixel via <code>VulkanTree64SceneRenderer</code> (<code>Flags = 1</code>).</span></figcaption>
+        </figure>
+        <figure class="reveal">
+          <img src="gallery/fn2-scene-orbit-shadows-1080p.png" width="1920" height="1080" alt="Orbit frame 96 looking across snow-capped alpine peaks, rolling green ridges, and a sandy lake valley with raytraced shadows in 0.446 ms GPU" loading="lazy">
+          <figcaption><strong>Orbit frame 96 + shadows · 0.446 ms GPU (2,240 FPS)</strong><span>Snow peaks, overhangs, carved 3D caves, and valley lakes rendered directly from compacted <code>Tree64</code> VRAM words.</span></figcaption>
+        </figure>
+      </div>
+
+      <div class="fn2-bench-panel reveal">
+        <div class="fn2-panel-head">
+          <div>
+            <p class="eyebrow">DotNetLab multi-pass optimization · 1920×1080 full scene</p>
+            <h3>From 6 FPS to 3,311 FPS GPU across 6 measured passes</h3>
+          </div>
+          <label class="fn2-scale-toggle">
+            Scale
+            <select id="fn2-scale-select">
+              <option value="log" selected>Logarithmic (shows 0.3 ms detail)</option>
+              <option value="linear">Linear (shows 323×–505× drop)</option>
+            </select>
+          </label>
+        </div>
+        <div id="fn2-progression" class="fn2-progression" aria-live="polite">
+          <p>Pass-by-pass chart requires JavaScript.</p>
+        </div>
+      </div>
+
+      <div class="table-shell fn2-table reveal" role="region" aria-label="FastNoise2 10-block fresh-process confirmatory GPU benchmarks" tabindex="0">
+        <table>
+          <thead>
+            <tr>
+              <th>GPU Workload (RTX 4090, pure FP32, .NET 10.0.16)</th>
+              <th>Baseline</th>
+              <th>Confirmatory Mean</th>
+              <th>Steady / Pure GPU</th>
+              <th>Speedup</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>gpu.full_scene.render_1080p</code> (512 chunks, 1920×1080)</td>
+              <td>165.64 ms (6.04 FPS)</td>
+              <td><strong>0.513 ms (1,950 FPS)</strong></td>
+              <td>0.328 ms wall · <strong>0.302 ms GPU (3,311 FPS)</strong></td>
+              <td><span class="status yes">323×</span> (345× geo, p=1.0e-12)</td>
+            </tr>
+            <tr>
+              <td><code>gpu.full_scene.render_4k</code> (512 chunks, 3840×2160)</td>
+              <td>726.65 ms (1.38 FPS)</td>
+              <td><strong>1.176 ms (850 FPS)</strong></td>
+              <td><strong>0.858 ms wall (1,166 FPS)</strong></td>
+              <td><span class="status yes">618×</span> (629× geo, p=5.9e-15)</td>
+            </tr>
+            <tr>
+              <td><code>gpu.single_chunk.raytrace_1080p</code> (64³, 2.07M rays)</td>
+              <td>0.418 ms (2,392 FPS)</td>
+              <td><strong>0.211 ms (4,729 FPS)</strong></td>
+              <td><strong>0.108 ms GPU</strong></td>
+              <td><span class="status yes">1.98×</span> (p=3.2e-12)</td>
+            </tr>
+            <tr>
+              <td><code>gpu.full_scene.generate_64chunks</code> (LOD 0 + collapse/compact)</td>
+              <td>3.223 ms (161.9 KB/op)</td>
+              <td><strong>3.065 ms (0.05 B/op)</strong></td>
+              <td><strong>0.938 ms GPU (68,230 chunks/s)</strong></td>
+              <td><span class="status yes">~2.8× smaller</span> · −18.1% CPU</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="fn2-cpu-grid reveal">
+        <div class="table-shell" role="region" aria-label="FastNoise2 CPU top-down Tree64 compilation benchmarks" tabindex="0">
+          <table>
+            <thead><tr><th>CPU Top-Down 64³ Tree64 (Terrain + Overhangs + 3D Caves)</th><th>Median</th><th>vs v1</th><th>Encoded Size</th></tr></thead>
+            <tbody>
+              <tr><td><code>Tedd.FastNoise</code> v1 dense arrays → <code>Octree&lt;ushort&gt;</code></td><td>3.696 ms</td><td>1.0×</td><td>55,854 B</td></tr>
+              <tr><td><code>FastNoise2</code> Top-Down → <code>Tree64</code> (LOD 0 / 1³)</td><td><strong>3.463 ms</strong></td><td>1.1×</td><td>127,508 B (GPU-aligned)</td></tr>
+              <tr><td><code>FastNoise2</code> Top-Down → <code>Tree64</code> (LOD 2 / 4³ distant)</td><td><strong>0.275 ms</strong></td><td><strong>13.4×</strong></td><td><strong>4,208 B</strong> (13.3× smaller)</td></tr>
+              <tr><td><code>FastNoise2</code> Top-Down → <code>Tree64</code> (Empty sky collapse)</td><td><strong>0.215 ms</strong></td><td><strong>17.2×</strong></td><td><strong>16 B</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-shell" role="region" aria-label="FastNoise2 CPU 3D volume fill benchmarks at planetary coordinates" tabindex="0">
+          <table>
+            <thead><tr><th>CPU 3D Fill (16×256×16, fBm ×4 at X,Z = 5,000,100)</th><th>1-Core AVX2</th><th>32-Thread Parallel</th></tr></thead>
+            <tbody>
+              <tr><td><code>Tedd.FastNoise</code> v1 (<code>OpenSimplex2</code>)</td><td>1.866 ms</td><td>0.762 ms</td></tr>
+              <tr><td><code>FastNoise2</code> <code>Gradient</code> (Rotated Octaves)</td><td><strong>1.219 ms</strong> (1.5×)</td><td><strong>0.236 ms</strong> (3.2×)</td></tr>
+              <tr><td><code>FastNoise2</code> <code>Gradient</code> (Axis-Aligned, plane-cached)</td><td><strong>0.458 ms</strong> (4.1×)</td><td><strong>0.147 ms</strong> (5.2×)</td></tr>
+              <tr><td><code>FastNoise2</code> <code>Value</code> (Plane-cached)</td><td><strong>0.292 ms</strong> (6.4×)</td><td><strong>0.061 ms</strong> (12.5×)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <p class="benchmark-method fn2-method">Confirmatory GPU results used 10 interleaved fresh-process DotNetLab blocks on AMD Ryzen 9 5950X + NVIDIA GeForce RTX 4090 (.NET 10.0.16, Windows x64). Every GPU frame matched the CPU <code>Tree64&lt;ushort&gt;.Raycast</code> oracle on 576/576 sample rays (100.00%). <a href="fastnoise2-benchmarks.json">JSON data</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-29%20fastnoise2-gpu-renderer">Full methodology &amp; pass notes</a>.</p>
+
+      <div class="composition-notes reveal">
+        <p><strong>Zero-local-memory 3-level DDA</strong><span><code>VulkanTree64SceneRenderer</code> and <code>VulkanTree64RayTracer</code> traverse 64³ trees completely in GPU registers via nested 4×4×4 loops—zero stack spills.</span></p>
+        <p><strong>16-byte tight sub-AABB culling</strong><span><code>GpuSceneChunkEntry.FromEncodedPacket</code> computes the exact 1-voxel-tight occupied sub-box of every compacted chunk so air-passing rays skip VRAM reads entirely.</span></p>
+        <p><strong>Wave-batched GPU collapse</strong><span><code>VulkanTree64Producer.RecordBatch</code> collapses 768 chunk barriers into 12 wave barriers, shrinks chunks ~2.8× via bottom-up collapse + compaction, and allocates 0 B/op.</span></p>
+      </div>
+
+      <pre class="wide-code fn2-code reveal" aria-label="C sharp FastNoise2 GPU Tree64 generation and real-time multi-chunk scene rendering"><code><span class="kw">using</span> <span class="type">Tedd.FastNoise2</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise2.Procedural</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise2.Gpu</span>;
+
+<span class="comment">// 1. Build a pure-FP32 procedural terrain graph with automatic interval bounds</span>
+<span class="kw">var</span> g = <span class="kw">new</span> <span class="type">ProceduralGraph2</span>();
+<span class="kw">var</span> (x, y, z) = (g.Input(<span class="num">0</span>), g.Input(<span class="num">1</span>), g.Input(<span class="num">2</span>));
+<span class="kw">var</span> hills = g.Noise2D(<span class="kw">new</span> <span class="type">FastNoiseGenerator2</span>(<span class="num">1337</span>) { NoiseType = <span class="type">NoiseType2</span>.Gradient, FractalType = <span class="type">FractalType2</span>.FBm, Frequency = <span class="num">0.0035f</span>, Octaves = <span class="num">4</span> }, x, z);
+<span class="kw">var</span> compiled = g.Compile(g.Select(g.LessThanOrEqual(y, g.Constant(<span class="num">36f</span>) + hills * g.Constant(<span class="num">26f</span>)), g.Material(<span class="num">2</span>), g.Material(<span class="num">0</span>)));
+
+<span class="comment">// 2. Wave-batched GPU top-down Tree64&lt;ushort&gt; generation + bottom-up collapse &amp; compaction</span>
+<span class="kw">using var</span> producer = <span class="kw">new</span> <span class="type">VulkanTree64Producer</span>(vk, device, compiled);
+producer.RecordBatch(commandBuffer, chunkBindings, chunkRequests, maxLevels: <span class="num">6</span>);
+
+<span class="comment">// 3. Register compacted chunks into a contiguous VRAM arena with 1-voxel-tight sub-AABB culling</span>
+<span class="type">GpuSceneChunkEntry</span> entry = <span class="type">GpuSceneChunkEntry</span>.FromEncodedPacket(arenaBaseWord, encodedWords);
+
+<span class="comment">// 4. Render 512 chunks (134.2M voxels) to RGBA8 in one Vulkan compute pass (0.302 ms @ 1080p)</span>
+<span class="kw">using var</span> renderer = <span class="kw">new</span> <span class="type">VulkanTree64SceneRenderer</span>(vk, device);
+renderer.RecordRenderCamera(commandBuffer, sceneBinding, width: <span class="num">1920</span>, height: <span class="num">1080</span>,
+    gridX: <span class="num">16</span>, gridY: <span class="num">2</span>, gridZ: <span class="num">16</span>, chunkLevels: <span class="num">6</span>, <span class="kw">in</span> camera);</code></pre>
     </section>
 
     <section class="contract section-shell" id="api">
@@ -396,11 +565,31 @@ world.Fill(overview, <span class="kw">new</span> <span class="type">GridRegion2D
     </section>
 
     <section class="install section-shell" id="install">
+      <div class="install-card fn2-install reveal">
+        <div>
+          <p class="eyebrow">FastNoise2 · CPU &amp; Tree64</p>
+          <h2>Install Tedd.FastNoise2.</h2>
+          <p>FMA/AVX2 noise, pure-FP32 planetary coordinates, zero-mean LOD fractals, interval-bound <code>ProceduralGraph2</code>, and top-down <code>Tedd.Voxtree</code> <code>Tree64</code> compilation for .NET 10.</p>
+        </div>
+        <div class="install-command"><code>dotnet add package Tedd.FastNoise2</code><button type="button" data-copy="dotnet add package Tedd.FastNoise2">Copy</button></div>
+        <div class="install-links"><a href="https://www.nuget.org/packages/Tedd.FastNoise2/">NuGet package</a><a href="#fastnoise2">FastNoise2 benchmarks</a><a href="https://github.com/tedd/Tedd.FastNoise/tree/main/src/Tedd.FastNoise2">Source code</a></div>
+      </div>
+
+      <div class="install-card fn2-install reveal">
+        <div>
+          <p class="eyebrow">FastNoise2 · Vulkan GPU &amp; Raytracer</p>
+          <h2>Install Tedd.FastNoise2.Gpu.</h2>
+          <p>Pure-FP32 Vulkan compute noise, wave-batched GPU <code>Tree64</code> terrain compilation with compaction, and real-time multi-chunk hierarchical DDA raytracing (no <code>shaderFloat64</code> required).</p>
+        </div>
+        <div class="install-command"><code>dotnet add package Tedd.FastNoise2.Gpu</code><button type="button" data-copy="dotnet add package Tedd.FastNoise2.Gpu">Copy</button></div>
+        <div class="install-links"><a href="https://www.nuget.org/packages/Tedd.FastNoise2.Gpu/">GPU NuGet package</a><a href="#fastnoise2">RTX 4090 renders</a><a href="https://github.com/tedd/Tedd.FastNoise/blob/main/src/Tedd.FastNoise2.Gpu/README.md">GPU API docs</a></div>
+      </div>
+
       <div class="install-card reveal">
         <div>
-          <p class="eyebrow">Package</p>
+          <p class="eyebrow">Bit-exact v1 · CPU</p>
           <h2>Install Tedd.FastNoise.</h2>
-          <p>Targets .NET 10. The package contains the managed library, XML documentation, and deterministic symbols.</p>
+          <p>Targets .NET 10. FastNoiseLite-compatible bit-identical scalar, SIMD, and parallel fills with XML documentation and deterministic symbols.</p>
         </div>
         <div class="install-command"><code>dotnet add package Tedd.FastNoise</code><button type="button" data-copy="dotnet add package Tedd.FastNoise">Copy</button></div>
         <div class="install-links"><a href="https://www.nuget.org/packages/Tedd.FastNoise/">NuGet package</a><a href="https://github.com/tedd/Tedd.FastNoise">GitHub repository</a><a href="https://github.com/tedd/Tedd.FastNoise/tree/main/src/Tedd.FastNoise.Benchmark">Benchmark source</a></div>
@@ -408,17 +597,17 @@ world.Fill(overview, <span class="kw">new</span> <span class="type">GridRegion2D
 
       <div class="install-card reveal">
         <div>
-          <p class="eyebrow">Optional GPU package</p>
+          <p class="eyebrow">Bit-exact v1 · Vulkan bricks</p>
           <h2>Install Tedd.FastNoise.Gpu.</h2>
-          <p>Vulkan compute for .NET 10, including the CPU library and Silk.NET bindings. Requires a Vulkan compute device and driver.</p>
+          <p>Vulkan compute for .NET 10 producing v1 float fields and Forcecraft10 4³ packed voxel bricks, including Silk.NET bindings.</p>
         </div>
         <div class="install-command"><code>dotnet add package Tedd.FastNoise.Gpu</code><button type="button" data-copy="dotnet add package Tedd.FastNoise.Gpu">Copy</button></div>
         <div class="install-links"><a href="https://www.nuget.org/packages/Tedd.FastNoise.Gpu/">GPU NuGet package</a><a href="#gpu">GPU examples</a><a href="https://github.com/tedd/Tedd.FastNoise/tree/main/samples/Tedd.FastNoise.Gpu.Sample">Runnable sample source</a></div>
       </div>
 
       <div class="scope-note reveal">
-        <h3>Current scope</h3>
-        <p>Bulk noise fills, compiled layer stacks, typed procedural graphs with mathematical folding, SIMD CPU execution and per-point domain warp are available. The Vulkan package generates fields and multi-material bricks from specialized graphs using OpenSimplex2, Perlin and Value. Graphs require shaderFloat64; Float64 power, other GPU noise algorithms and bulk domain-warp fill are unsupported.</p>
+        <h3>Choosing v1 vs FastNoise2</h3>
+        <p>Choose <strong><code>Tedd.FastNoise</code> (v1)</strong> when you need exact bit-for-bit IEEE-754 parity with FastNoiseLite across scalar, SIMD, parallel, x86, and ARM (no FMA) or v1 4³ brick payloads. Choose <strong><code>Tedd.FastNoise2</code> + <code>Tedd.FastNoise2.Gpu</code></strong> for FMA/AVX2 throughput, pure-FP32 planetary coordinates without <code>shaderFloat64</code>, analytical derivatives, interval-pruned top-down <code>Tree64</code> compilation, and real-time multi-chunk GPU raytracing.</p>
       </div>
     </section>
   </main>

@@ -23,9 +23,13 @@ try {
     }
     Invoke-DotNet test src/Tedd.FastNoise.Tests -c Release
     Invoke-DotNet test src/Tedd.FastNoise.Gpu.Tests -c Release
+    Invoke-DotNet test src/Tedd.FastNoise2.Tests -c Release
+    Invoke-DotNet test src/Tedd.FastNoise2.Gpu.Tests -c Release
     Invoke-DotNet build samples/Tedd.FastNoise.Gpu.Sample -c Release
     Invoke-DotNet pack src/Tedd.FastNoise -c Release -o artifacts/packages
     Invoke-DotNet pack src/Tedd.FastNoise.Gpu -c Release -o artifacts/packages
+    Invoke-DotNet pack src/Tedd.FastNoise2 -c Release -o artifacts/packages
+    Invoke-DotNet pack src/Tedd.FastNoise2.Gpu -c Release -o artifacts/packages
     if ($Gallery) {
         Invoke-DotNet run -c Release --project tools/Tedd.FastNoise.Gallery -- docs/gallery
         Invoke-DotNet run -c Release --project samples/Tedd.FastNoise.Gpu.Sample -- docs/gallery

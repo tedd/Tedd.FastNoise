@@ -16,7 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Tedd.FastNoise2\Tedd.FastNoise2.csproj" />
     <ProjectReference Include="..\Tedd.FastNoise2.Gpu\Tedd.FastNoise2.Gpu.csproj" />
-    <ProjectReference Include="..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj" SetConfiguration="Configuration=$(Configuration)" Condition="Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+    <ProjectReference Include="..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj" SetConfiguration="Configuration=$(Configuration)" Condition="'$(UseVoxtreePackage)' != 'true' and Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
   </ItemGroup>
 
   <ItemGroup>
