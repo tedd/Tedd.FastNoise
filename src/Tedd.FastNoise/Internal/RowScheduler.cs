@@ -59,7 +59,8 @@ internal static unsafe class RowScheduler
         long workUnits,
         delegate*<object?, nint, int, int, void> callback,
         object? target,
-        nint statePtr)
+        nint statePtr,
+        int minChunkSize = 1)
     {
         if (!parallel || totalRows <= 1 || destination.IsEmpty || HardwareTopology.Current.TotalLogicalThreads <= 1)
         {
@@ -67,7 +68,7 @@ internal static unsafe class RowScheduler
             return;
         }
 
-        NoiseWorkPool.Execute(totalRows, workUnits, callback, target, statePtr);
+        NoiseWorkPool.Execute(totalRows, workUnits, callback, target, statePtr, minChunkSize);
     }
 
     /// <summary>Runs the rows sequentially or in parallel, as asked.</summary>

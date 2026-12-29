@@ -306,14 +306,17 @@ internal static unsafe class NoiseWorkPool
         long workUnits,
         delegate*<object?, nint, int, int, void> callback,
         object? target,
-        nint statePtr)
+        nint statePtr,
+        int minChunkSize = 1)
     {
         if (totalUnits <= 0)
         {
             return;
         }
 
-        if (totalUnits == 1 || s_topology.TotalLogicalThreads <= 1)
+        int effectiveMinChunk = Math.Max(1, minChunkSize);
+        int maxChunks = effectiveMinChunk == 1 ? totalUnits : Math.Max(1, totalUnits / effectiveMinChunk);
+        if (maxChunks <= 1 || s_topology.TotalLogicalThreads <= 1)
         {
             callback(target, statePtr, 0, totalUnits);
             return;
@@ -323,7 +326,7 @@ internal static unsafe class NoiseWorkPool
         try
         {
             int effectiveCallers = UpdateAndReadEffectiveCallers(callers);
-            DispatchDecision plan = PlanDispatch(totalUnits, workUnits, effectiveCallers);
+            DispatchDecision plan = PlanDispatch(maxChunks, workUnits, effectiveCallers);
             if (plan.TotalShards <= 1)
             {
                 callback(target, statePtr, 0, totalUnits);
@@ -339,7 +342,7 @@ internal static unsafe class NoiseWorkPool
 
             try
             {
-                ExecuteOnSlot(slotIndex, totalUnits, workUnits, plan, callback, target, statePtr);
+                ExecuteOnSlot(slotIndex, totalUnits, workUnits, plan, callback, target, statePtr, effectiveMinChunk);
             }
             finally
             {
@@ -531,7 +534,8 @@ internal static unsafe class NoiseWorkPool
         DispatchDecision plan,
         delegate*<object?, nint, int, int, void> callback,
         object? target,
-        nint statePtr)
+        nint statePtr,
+        int minChunkSize)
     {
         int desiredHelpers = plan.TotalShards - 1;
         ulong claimedMask = ClaimWorkers(desiredHelpers, plan, workUnits);
@@ -546,9 +550,20 @@ internal static unsafe class NoiseWorkPool
 
         // Dynamic chunking (~8 chunks/shard when rows permit) minimizes tail straggler wait
         // while absorbing preemption and keeping atomic claim overhead negligible.
+        // For stencil/halo band fills (minChunkSize > 1), use coarse balanced bands so each worker
+        // amortizes Z-slab/Y-plane setup instead of recomputing halo planes every 1-2 rows.
         int shards = helperCount + 1;
-        int targetChunks = totalUnits >= shards * 16 ? shards * 8 : Math.Min(totalUnits, shards * 4);
-        int chunkSize = Math.Max(1, (totalUnits + targetChunks - 1) / targetChunks);
+        int chunkSize;
+        if (minChunkSize > 1)
+        {
+            int targetChunks = totalUnits > shards * minChunkSize * 2 ? shards * 2 : shards;
+            chunkSize = Math.Max(minChunkSize, (totalUnits + targetChunks - 1) / targetChunks);
+        }
+        else
+        {
+            int targetChunks = totalUnits >= shards * 16 ? shards * 8 : Math.Min(totalUnits, shards * 4);
+            chunkSize = Math.Max(1, (totalUnits + targetChunks - 1) / targetChunks);
+        }
 
         ref JobState job = ref s_jobSlots[slotIndex];
         s_jobExceptions[slotIndex] = null;

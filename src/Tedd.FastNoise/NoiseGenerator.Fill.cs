@@ -249,7 +249,11 @@ public sealed partial class NoiseGenerator
                 && region.Height >= 16
                 && GridFillRowCache.SupportsBands3(kernel, fractal, region, octaves))
             {
-                RowScheduler.Run(destination, region.Height, true, workUnits, &ExecuteWideBands3, null, (nint)(&state));
+                // ValueCubic builds a 4-plane Y-stencil (3 halo planes per band boundary), so coarser
+                // Y-bands amortize halo planes across consecutive Y rows; other 3D kernels keep fine
+                // dynamic work-stealing chunks to absorb host preemption.
+                int minBandRows = kernel.NoiseType == NoiseType.ValueCubic ? 4 : 1;
+                RowScheduler.Run(destination, region.Height, true, workUnits, &ExecuteWideBands3, null, (nint)(&state), minChunkSize: minBandRows);
                 return;
             }
 
