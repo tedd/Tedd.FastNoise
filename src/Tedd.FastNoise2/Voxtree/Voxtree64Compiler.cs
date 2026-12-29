@@ -59,6 +59,12 @@ public static class Voxtree64Compiler
     {
         ValidateVolumeArgs(materialGraph, levels, step, minLeafLevel);
 
+        if (levels >= 3 && levels <= 9 && (levels - minLeafLevel) >= 1
+            && materialGraph.TryGetColumnHoistPlan(out var colGraph, out var voxGraph))
+        {
+            return CompileHoistedVolume(materialGraph, colGraph, voxGraph, levels, originX, originY, originZ, step, minLeafLevel);
+        }
+
         var ctx = materialGraph.CreateChunkContext(originX, originY, originZ);
         var state = VolumeSamplerState.Acquire(materialGraph, ctx, step, levels, minLeafLevel, out bool ownsCached);
         try
@@ -95,6 +101,14 @@ public static class Voxtree64Compiler
     {
         ValidateVolumeArgs(materialGraph, levels, step, minLeafLevel);
 
+        if (levels >= 3 && levels <= 9 && (levels - minLeafLevel) >= 1
+            && materialGraph.TryGetColumnHoistPlan(out var colGraph, out var voxGraph))
+        {
+            return TryCompileHoistedVolume(
+                materialGraph, colGraph, voxGraph, levels, originX, originY, originZ,
+                destination, out bytesWritten, step, minLeafLevel, parallel);
+        }
+
         var ctx = materialGraph.CreateChunkContext(originX, originY, originZ);
         var state = VolumeSamplerState.Acquire(materialGraph, ctx, step, levels, minLeafLevel, out bool ownsCached);
         try
@@ -107,6 +121,137 @@ public static class Voxtree64Compiler
         finally
         {
             VolumeSamplerState.Release(state, ownsCached);
+        }
+    }
+
+    [SkipLocalsInit]
+    private static bool TryClassifyWholeVolumeChunk(
+        CompiledGraph2 materialGraph,
+        double originX, double originY, double originZ,
+        int side, float step, out ushort uniformMaterial)
+    {
+        var fullCtx = materialGraph.CreateChunkContext(originX, originY, originZ);
+        int n = materialGraph.Nodes.Count;
+        Span<FloatInterval> regs = n <= 64
+            ? stackalloc FloatInterval[n]
+            : SamplerThreadScratch.GetIntervals(n);
+        Span<FloatInterval> localIn = stackalloc FloatInterval[3];
+        float extent = MathF.Max(0f, (side - 1) * step);
+        localIn[0] = new FloatInterval(0f, extent);
+        localIn[1] = new FloatInterval(0f, extent);
+        localIn[2] = new FloatInterval(0f, extent);
+        fullCtx.EvaluateIntervalsCore(localIn, regs);
+        FloatInterval matRange = regs[materialGraph.Outputs[0]];
+        int minMat = ClampMaterial(matRange.Min);
+        int maxMat = ClampMaterial(matRange.Max);
+        if (minMat == maxMat && matRange.Max - matRange.Min < 0.5f)
+        {
+            uniformMaterial = (ushort)minMat;
+            return true;
+        }
+        uniformMaterial = 0;
+        return false;
+    }
+
+    private static Tree64<ushort> CompileHoistedVolume(
+        CompiledGraph2 materialGraph,
+        CompiledGraph2 colGraph,
+        CompiledGraph2 voxGraph,
+        int levels,
+        double originX, double originY, double originZ,
+        float step, int minLeafLevel)
+    {
+        int k = colGraph.OutputCount;
+        int side = 1 << levels;
+        if (TryClassifyWholeVolumeChunk(materialGraph, originX, originY, originZ, side, step, out ushort uniformMat))
+            return new Tree64<ushort>(levels, uniformMat);
+
+        int colStep = 1 << minLeafLevel;
+        int gridSide = Math.Max(1, side >> minLeafLevel);
+        float colWorldStep = step * colStep;
+        float halfOffset = (colStep - 1) * 0.5f * step;
+
+        // Hoisted ColumnGraph takes (X, Y=0, Z) at inputs (0, 1, 2).
+        var colCtx = colGraph.CreateChunkContext(originX + halfOffset, originY, originZ + halfOffset);
+        var voxCtx = voxGraph.CreateChunkContext(originX, originY, originZ);
+
+        int colTotal = gridSide * gridSide;
+        float[] colValues = ArrayPool<float>.Shared.Rent(colTotal * k);
+        try
+        {
+            EvaluateColumnGridSimd(colGraph, colCtx, gridSide, colWorldStep, k, colValues, columnIs3D: true);
+            using var pyramid = new ColumnIntervalPyramid(colValues, gridSide, minLeafLevel, levels, k);
+
+            var state = StagedTerrainSamplerState.Acquire(
+                voxGraph, voxCtx, in pyramid, colValues, gridSide, levels, minLeafLevel, k, step, out bool ownsCached);
+            try
+            {
+                var sampler = new StagedTerrainTopDownSampler(state);
+                var tree = new Tree64<ushort>(levels);
+                if (levels >= 5 && Environment.ProcessorCount > 1)
+                    tree.BuildTopDownFastParallel(sampler);
+                else
+                    tree.BuildTopDownFast(ref sampler);
+                return tree;
+            }
+            finally
+            {
+                StagedTerrainSamplerState.Release(state, ownsCached);
+            }
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(colValues);
+        }
+    }
+
+    private static bool TryCompileHoistedVolume(
+        CompiledGraph2 materialGraph,
+        CompiledGraph2 colGraph,
+        CompiledGraph2 voxGraph,
+        int levels,
+        double originX, double originY, double originZ,
+        Span<byte> destination,
+        out int bytesWritten,
+        float step, int minLeafLevel, bool parallel)
+    {
+        int k = colGraph.OutputCount;
+        int side = 1 << levels;
+        if (TryClassifyWholeVolumeChunk(materialGraph, originX, originY, originZ, side, step, out ushort uniformMat))
+            return Tree64<ushort>.TryBuildUniform(uniformMat, levels, destination, out bytesWritten);
+
+        int colStep = 1 << minLeafLevel;
+        int gridSide = Math.Max(1, side >> minLeafLevel);
+        float colWorldStep = step * colStep;
+        float halfOffset = (colStep - 1) * 0.5f * step;
+
+        var colCtx = colGraph.CreateChunkContext(originX + halfOffset, originY, originZ + halfOffset);
+        var voxCtx = voxGraph.CreateChunkContext(originX, originY, originZ);
+
+        int colTotal = gridSide * gridSide;
+        float[] colValues = ArrayPool<float>.Shared.Rent(colTotal * k);
+        try
+        {
+            EvaluateColumnGridSimd(colGraph, colCtx, gridSide, colWorldStep, k, colValues, columnIs3D: true);
+            using var pyramid = new ColumnIntervalPyramid(colValues, gridSide, minLeafLevel, levels, k);
+
+            var state = StagedTerrainSamplerState.Acquire(
+                voxGraph, voxCtx, in pyramid, colValues, gridSide, levels, minLeafLevel, k, step, out bool ownsCached);
+            try
+            {
+                var sampler = new StagedTerrainTopDownSampler(state);
+                if (parallel && levels >= 5 && Environment.ProcessorCount > 1)
+                    return Tree64<ushort>.TryBuildTopDownFastParallel(levels, sampler, destination, out bytesWritten);
+                return Tree64<ushort>.TryBuildTopDownFast(levels, ref sampler, destination, out bytesWritten);
+            }
+            finally
+            {
+                StagedTerrainSamplerState.Release(state, ownsCached);
+            }
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(colValues);
         }
     }
 
@@ -546,13 +691,14 @@ public static class Voxtree64Compiler
         int gridSide,
         float colStep,
         int k,
-        float[] colValues)
+        float[] colValues,
+        bool columnIs3D = false)
     {
         int colTotal = gridSide * gridSide;
         // Only pay thread-pool barrier cost when the 2D column grid exceeds 128x128 (16,384 columns).
         if (colTotal >= 16_384 && Environment.ProcessorCount > 1)
         {
-            EvaluateColumnGridParallel(colGraph, colCtx, gridSide, colStep, k, colValues);
+            EvaluateColumnGridParallel(colGraph, colCtx, gridSide, colStep, k, colValues, columnIs3D);
             return;
         }
 
@@ -569,17 +715,21 @@ public static class Voxtree64Compiler
                     for (int c = 0; c < k; c++)
                         rowPtrs[c] = colBase + (nuint)(uint)(c * colTotal) + rowOff;
 
-                    colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, gz * colStep, 0f, rowPtrs, vecs);
+                    float rowCoord = gz * colStep;
+                    if (columnIs3D)
+                        colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, 0f, rowCoord, rowPtrs, vecs);
+                    else
+                        colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, rowCoord, 0f, rowPtrs, vecs);
 
                     if (tailStart < gridSide)
-                        EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, tailStart);
+                        EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, tailStart, columnIs3D);
                 }
             }
             return;
         }
 
         for (int gz = 0; gz < gridSide; gz++)
-            EvaluateColumnRowFallback(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz);
+            EvaluateColumnRowFallback(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, columnIs3D);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -589,7 +739,8 @@ public static class Voxtree64Compiler
         int gridSide,
         float colStep,
         int k,
-        float[] colValues)
+        float[] colValues,
+        bool columnIs3D)
     {
         int colTotal = gridSide * gridSide;
         bool useCompiled = colCtx.HasCompiledGridRowKernel && gridSide >= 8 && k <= 16;
@@ -606,14 +757,18 @@ public static class Voxtree64Compiler
                     nuint rowOff = (nuint)(uint)(gz * gridSide);
                     for (int c = 0; c < k; c++)
                         rowPtrs[c] = colBase + (nuint)(uint)(c * colTotal) + rowOff;
-                    colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, gz * colStep, 0f, rowPtrs, vecs);
+                    float rowCoord = gz * colStep;
+                    if (columnIs3D)
+                        colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, 0f, rowCoord, rowPtrs, vecs);
+                    else
+                        colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, rowCoord, 0f, rowPtrs, vecs);
                 }
                 if (tailStart < gridSide)
-                    EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, tailStart);
+                    EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, tailStart, columnIs3D);
             }
             else
             {
-                EvaluateColumnRowFallback(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz);
+                EvaluateColumnRowFallback(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, columnIs3D);
             }
         });
     }
@@ -629,15 +784,17 @@ public static class Voxtree64Compiler
         int k,
         float[] colValues,
         int gz,
-        int startGx)
+        int startGx,
+        bool columnIs3D)
     {
         int nodeCount = colGraph.Nodes.Count;
         var outIds = colGraph.Outputs;
         Span<float> sRegs = nodeCount <= 64
             ? stackalloc float[nodeCount]
             : SamplerThreadScratch.GetScalar(nodeCount);
-        Span<float> sIn = stackalloc float[2];
-        sIn[1] = gz * colStep;
+        Span<float> sIn = stackalloc float[3];
+        if (columnIs3D) { sIn[1] = 0f; sIn[2] = gz * colStep; }
+        else { sIn[1] = gz * colStep; sIn[2] = 0f; }
         int rowOff = gz * gridSide;
 
         for (int gx = startGx; gx < gridSide; gx++)
@@ -660,7 +817,8 @@ public static class Voxtree64Compiler
         float colStep,
         int k,
         float[] colValues,
-        int gz)
+        int gz,
+        bool columnIs3D)
     {
         int nodeCount = colGraph.Nodes.Count;
         var outIds = colGraph.Outputs;
@@ -676,7 +834,10 @@ public static class Voxtree64Compiler
                 float** rowPtrs = stackalloc float*[k];
                 for (int c = 0; c < k; c++)
                     rowPtrs[c] = colBase + (nuint)(uint)(c * colTotal + rowOff);
-                colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, lz, 0f, rowPtrs, vecs);
+                if (columnIs3D)
+                    colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, 0f, lz, rowPtrs, vecs);
+                else
+                    colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, lz, 0f, rowPtrs, vecs);
             }
             gx = vecs << 3;
         }
@@ -685,8 +846,9 @@ public static class Voxtree64Compiler
             Span<Vector256<float>> aRegs = nodeCount <= 48
                 ? stackalloc Vector256<float>[nodeCount]
                 : SamplerThreadScratch.GetAvx(nodeCount);
-            Span<Vector256<float>> aIn = stackalloc Vector256<float>[2];
-            aIn[1] = Vector256.Create(lz);
+            Span<Vector256<float>> aIn = stackalloc Vector256<float>[3];
+            if (columnIs3D) { aIn[1] = Vector256<float>.Zero; aIn[2] = Vector256.Create(lz); }
+            else { aIn[1] = Vector256.Create(lz); aIn[2] = Vector256<float>.Zero; }
             Vector256<float> vLx = Avx2Kernels2.Ramp(0f, colStep);
             Vector256<float> vStep8 = Vector256.Create(8f * colStep);
             ref float colRef = ref MemoryMarshal.GetArrayDataReference(colValues);
@@ -705,8 +867,9 @@ public static class Voxtree64Compiler
         {
             int lanes = VectorOps2.Count;
             Vector<float>[] vRegs = SamplerThreadScratch.GetSimd(nodeCount);
-            Span<Vector<float>> vIn = stackalloc Vector<float>[2];
-            vIn[1] = VectorOps2.F(lz);
+            Span<Vector<float>> vIn = stackalloc Vector<float>[3];
+            if (columnIs3D) { vIn[1] = Vector<float>.Zero; vIn[2] = VectorOps2.F(lz); }
+            else { vIn[1] = VectorOps2.F(lz); vIn[2] = Vector<float>.Zero; }
             Vector<float> vLx = VectorOps2.Ramp(0f, colStep);
             Vector<float> vStepLanes = VectorOps2.F(lanes * colStep);
 
@@ -722,7 +885,7 @@ public static class Voxtree64Compiler
         }
 
         if (gx < gridSide)
-            EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, gx);
+            EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, gx, columnIs3D);
     }
 
     [InlineArray(10)]

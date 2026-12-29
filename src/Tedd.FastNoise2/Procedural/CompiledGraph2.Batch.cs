@@ -37,6 +37,20 @@ public sealed partial class CompiledGraph2
     /// <summary>True when 3D grid fills automatically hoist Y-invariant 2D noise subgraphs out of the Y loop.</summary>
     public bool UsesColumnHoisting => _hoistPlan is not null;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryGetColumnHoistPlan(out CompiledGraph2 columnGraph, out CompiledGraph2 voxelGraph)
+    {
+        if (_hoistPlan is { } plan)
+        {
+            columnGraph = plan.ColumnGraph;
+            voxelGraph = plan.VoxelGraph;
+            return true;
+        }
+        columnGraph = null!;
+        voxelGraph = null!;
+        return false;
+    }
+
     partial void InitializeCompiledKernelsAndHoistPlan(bool buildHoistPlan)
     {
         if (GraphKernelCompiler2.CanCompile(this))
