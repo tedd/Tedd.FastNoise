@@ -1275,7 +1275,7 @@ public sealed partial class CompiledGraph2
         internal bool HasCompiledPointsKernel
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Graph._pointsKernel is not null;
+            get => Graph._planarPointsKernel is not null || Graph._pointsKernel is not null;
         }
 
         internal bool HasCompiledGridRowKernel
@@ -1289,7 +1289,10 @@ public sealed partial class CompiledGraph2
         {
             fixed (OctaveOrigin* pOrigins = Origins)
             {
-                Graph._pointsKernel!(pOrigins, OriginXf, OriginYf, OriginZf, planarInPtrs, null, null, singleOutPtr, vectorCount);
+                if (Graph._planarPointsKernel is { } planarKernel)
+                    planarKernel(pOrigins, OriginXf, OriginYf, OriginZf, planarInPtrs, singleOutPtr, vectorCount);
+                else
+                    Graph._pointsKernel!(pOrigins, OriginXf, OriginYf, OriginZf, planarInPtrs, null, null, singleOutPtr, vectorCount);
             }
         }
 

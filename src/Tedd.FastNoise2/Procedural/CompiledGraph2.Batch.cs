@@ -15,6 +15,7 @@ public sealed partial class CompiledGraph2
 {
     private GraphKernelCompiler2.Avx2GridRowKernel? _gridRowKernel;
     private GraphKernelCompiler2.Avx2PointsKernel? _pointsKernel;
+    private GraphKernelCompiler2.Avx2PlanarPointsKernel? _planarPointsKernel;
     private ColumnHoistPlan? _hoistPlan;
 
     private sealed class ColumnHoistPlan
@@ -55,7 +56,7 @@ public sealed partial class CompiledGraph2
     {
         if (GraphKernelCompiler2.CanCompile(this))
         {
-            (_gridRowKernel, _pointsKernel) = GraphKernelCompiler2.CompileBoth(this);
+            (_gridRowKernel, _pointsKernel, _planarPointsKernel) = GraphKernelCompiler2.CompileAll(this);
         }
 
         if (buildHoistPlan && InputCount <= 3)

@@ -41,6 +41,15 @@ internal static unsafe class GraphKernelCompiler2
         float* interleavedOut,
         int vectorCount);
 
+    public delegate void Avx2PlanarPointsKernel(
+        OctaveOrigin* origins,
+        float originXf,
+        float originYf,
+        float originZf,
+        float** planarInPtrs,
+        float* singleOut,
+        int vectorCount);
+
     // Cached static reflection handles (all statically known types — 100% trim-safe):
     private static readonly Type VecF = typeof(Vector256<float>);
     private static readonly Type VecI = typeof(Vector256<int>);
@@ -116,9 +125,96 @@ internal static unsafe class GraphKernelCompiler2
     }
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Guarded by RuntimeFeature.IsDynamicCodeSupported in CanCompile; NativeAOT uses AOT-safe SIMD fallback.")]
-    public static (Avx2GridRowKernel GridRow, Avx2PointsKernel Points) CompileBoth(CompiledGraph2 graph)
+    public static (Avx2GridRowKernel GridRow, Avx2PointsKernel Points, Avx2PlanarPointsKernel? PlanarPoints) CompileAll(CompiledGraph2 graph)
     {
-        return (CompileGridRow(graph), CompilePoints(graph));
+        return (
+            CompileGridRow(graph),
+            CompilePoints(graph),
+            graph.OutputCount == 1 ? CompilePlanarPoints(graph) : null);
+    }
+
+    private static LocalBuilder?[] AllocateNodeLocals(
+        ILGenerator il,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat,
+        System.Collections.Generic.IReadOnlyList<int> outputs,
+        bool[] hoisted)
+    {
+        int nLen = flat.Length;
+        var lastUse = new int[nLen];
+        Array.Fill(lastUse, -1);
+
+        for (int j = 0; j < nLen; j++)
+        {
+            ref readonly var n = ref flat[j];
+            if (n.Op == GraphOp2.Constant) continue;
+            if (n.Op is GraphOp2.Noise2D or GraphOp2.Noise3D && n.IsAffineFolded) continue;
+            if (n.A >= 0) lastUse[n.A] = j;
+            if (n.B >= 0) lastUse[n.B] = j;
+            if (n.C >= 0) lastUse[n.C] = j;
+        }
+        for (int o = 0; o < outputs.Count; o++)
+            lastUse[outputs[o]] = nLen;
+
+        var locs = new LocalBuilder?[nLen];
+        var freeSlots = new System.Collections.Generic.Stack<LocalBuilder>(16);
+
+        for (int i = 0; i < nLen; i++)
+        {
+            ref readonly var n = ref flat[i];
+            if (n.Op == GraphOp2.Constant)
+                continue;
+
+            if (hoisted[i])
+            {
+                locs[i] = il.DeclareLocal(VecF);
+                continue;
+            }
+
+            locs[i] = freeSlots.Count > 0 ? freeSlots.Pop() : il.DeclareLocal(VecF);
+
+            if (!(n.Op is GraphOp2.Noise2D or GraphOp2.Noise3D && n.IsAffineFolded))
+            {
+                int a = n.A, b = n.B, c = n.C;
+                if (a >= 0 && lastUse[a] == i && !hoisted[a] && flat[a].Op != GraphOp2.Constant)
+                    freeSlots.Push(locs[a]!);
+                if (b >= 0 && b != a && lastUse[b] == i && !hoisted[b] && flat[b].Op != GraphOp2.Constant)
+                    freeSlots.Push(locs[b]!);
+                if (c >= 0 && c != a && c != b && lastUse[c] == i && !hoisted[c] && flat[c].Op != GraphOp2.Constant)
+                    freeSlots.Push(locs[c]!);
+            }
+
+            if (lastUse[i] < 0)
+                freeSlots.Push(locs[i]!);
+        }
+
+        return locs;
+    }
+
+    private static void EmitLoadNode(
+        ILGenerator il,
+        int nodeId,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat,
+        LocalBuilder?[] locs,
+        LocalBuilder vZero,
+        LocalBuilder vOne)
+    {
+        ref readonly var n = ref flat[nodeId];
+        if (n.Op == GraphOp2.Constant)
+        {
+            if (n.Constant == 0f)
+                il.Emit(OpCodes.Ldloc, vZero);
+            else if (n.Constant == 1f)
+                il.Emit(OpCodes.Ldloc, vOne);
+            else
+            {
+                il.Emit(OpCodes.Ldc_R4, n.Constant);
+                il.Emit(OpCodes.Call, VecCreateF);
+            }
+        }
+        else
+        {
+            il.Emit(OpCodes.Ldloc, locs[nodeId]!);
+        }
     }
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Guarded by RuntimeFeature.IsDynamicCodeSupported in CanCompile.")]
@@ -143,6 +239,7 @@ internal static unsafe class GraphKernelCompiler2
             ],
             typeof(GraphKernelCompiler2).Module,
             skipVisibility: true);
+        dm.InitLocals = false;
 
         ILGenerator il = dm.GetILGenerator();
         var flat = graph.FlatInstructions;
@@ -193,11 +290,6 @@ internal static unsafe class GraphKernelCompiler2
         il.Emit(OpCodes.Call, VecCreateF);
         il.Emit(OpCodes.Stloc, vLz);
 
-        // Per-node locals:
-        var nodeLocs = new LocalBuilder[nLen];
-        for (int i = 0; i < nLen; i++)
-            nodeLocs[i] = il.DeclareLocal(VecF);
-
         // Determine guard skipping (only for graphs <= 64 nodes with actual skippable ops):
         ulong skippableMask = 0UL;
         bool useSkip = nLen <= 64;
@@ -235,10 +327,15 @@ internal static unsafe class GraphKernelCompiler2
             }
         }
 
-        // Precompute loop-invariant nodes (constants + Y/Z-only nodes that are not skippable):
+        // Precompute loop-invariant nodes (constants are inlined at use sites; Y/Z-only nodes hoisted):
         var hoisted = new bool[nLen];
         for (int i = 0; i < nLen; i++)
         {
+            if (flat[i].Op == GraphOp2.Constant)
+            {
+                hoisted[i] = true;
+                continue;
+            }
             bool isSkippable = hasSkips && ((skippableMask & (1UL << i)) != 0);
             if (isSkippable) continue;
             bool operandsHoisted =
@@ -248,17 +345,25 @@ internal static unsafe class GraphKernelCompiler2
             if (!operandsHoisted) continue;
             byte d = deps[i];
             if ((d & (CompiledGraph2.DepX | CompiledGraph2.DepOther)) == 0)
-            {
                 hoisted[i] = true;
+        }
+
+        var nodeLocs = AllocateNodeLocals(il, flat, outputs, hoisted);
+
+        for (int i = 0; i < nLen; i++)
+        {
+            if (hoisted[i] && flat[i].Op != GraphOp2.Constant)
+            {
                 EmitNodeBody(
-                    il, in flat[i], i, templates, nodeLocs,
+                    il, flat, i, templates, nodeLocs,
                     vZero, vOne, vSignMask, vTmp,
                     isGridMode: true, vLx, vLy, vLz,
                     rbX, rbY, rbZ,
                     argOrigins: 0, argOx: 1, argOy: 2, argOz: 3,
                     argExtraOrPlanarIn: 8, argInterleavedIn: 255, inputCount: graph.InputCount,
                     elemOff: elemOff, vIdx: vIdx,
-                    skipMaskLoc: null);
+                    skipMaskLoc: null,
+                    planarOnlyPtrs: null, vOrigX: null, vOrigY: null, vOrigZ: null);
             }
         }
 
@@ -303,24 +408,25 @@ internal static unsafe class GraphKernelCompiler2
             }
 
             EmitNodeBody(
-                il, in inst, i, templates, nodeLocs,
+                il, flat, i, templates, nodeLocs,
                 vZero, vOne, vSignMask, vTmp,
                 isGridMode: true, vLx, vLy, vLz,
                 rbX, rbY, rbZ,
                 argOrigins: 0, argOx: 1, argOy: 2, argOz: 3,
                 argExtraOrPlanarIn: 8, argInterleavedIn: 255, inputCount: graph.InputCount,
                 elemOff: elemOff, vIdx: vIdx,
-                skipMaskLoc: hasSkips ? skipMaskLoc : null);
+                skipMaskLoc: hasSkips ? skipMaskLoc : null,
+                planarOnlyPtrs: null, vOrigX: null, vOrigY: null, vOrigZ: null);
 
             if (hasSkips && (inst.SkipWhenAllZero | inst.SkipWhenAllNonZero) != 0)
-                EmitUpdateSkipMask(il, nodeLocs[i], vZero, mmLoc!, skipMaskLoc!, inst.SkipWhenAllZero, inst.SkipWhenAllNonZero);
+                EmitUpdateSkipMask(il, nodeLocs[i]!, vZero, mmLoc!, skipMaskLoc!, inst.SkipWhenAllZero, inst.SkipWhenAllNonZero);
 
             if (skipNodeLbl.HasValue)
                 il.MarkLabel(skipNodeLbl.Value);
         }
 
         // Write outputs (planar or interleaved):
-        EmitStoreOutputs(il, outputs, nodeLocs, argPlanarOut: 9, argInterleavedOut: 10, elemOff, vIdx);
+        EmitStoreOutputs(il, flat, outputs, nodeLocs, vZero, vOne, argPlanarOut: 9, argInterleavedOut: 10, elemOff, vIdx);
 
         // vLx = Avx.Add(vLx, vStep8); if (++vIdx < vectorCount) goto loopStart;
         il.Emit(OpCodes.Ldloc, vLx);
@@ -361,6 +467,7 @@ internal static unsafe class GraphKernelCompiler2
             ],
             typeof(GraphKernelCompiler2).Module,
             skipVisibility: true);
+        dm.InitLocals = false;
 
         ILGenerator il = dm.GetILGenerator();
         var flat = graph.FlatInstructions;
@@ -393,10 +500,6 @@ internal static unsafe class GraphKernelCompiler2
         for (int i = 0; i < nLen; i++)
             usedSpatial |= deps[i];
 
-        var nodeLocs = new LocalBuilder[nLen];
-        for (int i = 0; i < nLen; i++)
-            nodeLocs[i] = il.DeclareLocal(VecF);
-
         ulong skippableMask = 0UL;
         if (nLen <= 64)
         {
@@ -407,26 +510,39 @@ internal static unsafe class GraphKernelCompiler2
         LocalBuilder? skipMaskLoc = hasSkips ? il.DeclareLocal(typeof(ulong)) : null;
         LocalBuilder? mmLoc = hasSkips ? il.DeclareLocal(typeof(int)) : null;
 
-        // Precompute pure-constant nodes outside the loop:
+        // Precompute pure-constant nodes outside the loop (GraphOp2.Constant is inlined at use sites):
         var hoisted = new bool[nLen];
         for (int i = 0; i < nLen; i++)
         {
+            if (flat[i].Op == GraphOp2.Constant)
+            {
+                hoisted[i] = true;
+                continue;
+            }
             bool operandsHoisted =
                 (flat[i].A < 0 || hoisted[flat[i].A]) &&
                 (flat[i].B < 0 || hoisted[flat[i].B]) &&
                 (flat[i].C < 0 || hoisted[flat[i].C]);
             if (operandsHoisted && deps[i] == 0 && (!hasSkips || (skippableMask & (1UL << i)) == 0))
-            {
                 hoisted[i] = true;
+        }
+
+        var nodeLocs = AllocateNodeLocals(il, flat, outputs, hoisted);
+
+        for (int i = 0; i < nLen; i++)
+        {
+            if (hoisted[i] && flat[i].Op != GraphOp2.Constant)
+            {
                 EmitNodeBody(
-                    il, in flat[i], i, templates, nodeLocs,
+                    il, flat, i, templates, nodeLocs,
                     vZero, vOne, vSignMask, vTmp,
                     isGridMode: false, vIn0, vIn1, vIn2,
                     rbX: null, rbY: null, rbZ: null,
                     argOrigins: 0, argOx: 1, argOy: 2, argOz: 3,
                     argExtraOrPlanarIn: 4, argInterleavedIn: 5, inputCount: graph.InputCount,
                     elemOff: elemOff, vIdx: vIdx,
-                    skipMaskLoc: null);
+                    skipMaskLoc: null,
+                    planarOnlyPtrs: null, vOrigX: null, vOrigY: null, vOrigZ: null);
             }
         }
 
@@ -481,23 +597,24 @@ internal static unsafe class GraphKernelCompiler2
             }
 
             EmitNodeBody(
-                il, in inst, i, templates, nodeLocs,
+                il, flat, i, templates, nodeLocs,
                 vZero, vOne, vSignMask, vTmp,
                 isGridMode: false, vIn0, vIn1, vIn2,
                 rbX: null, rbY: null, rbZ: null,
                 argOrigins: 0, argOx: 1, argOy: 2, argOz: 3,
                 argExtraOrPlanarIn: 4, argInterleavedIn: 5, inputCount: graph.InputCount,
                 elemOff: elemOff, vIdx: vIdx,
-                skipMaskLoc: hasSkips ? skipMaskLoc : null);
+                skipMaskLoc: hasSkips ? skipMaskLoc : null,
+                planarOnlyPtrs: null, vOrigX: null, vOrigY: null, vOrigZ: null);
 
             if (hasSkips && (inst.SkipWhenAllZero | inst.SkipWhenAllNonZero) != 0)
-                EmitUpdateSkipMask(il, nodeLocs[i], vZero, mmLoc!, skipMaskLoc!, inst.SkipWhenAllZero, inst.SkipWhenAllNonZero);
+                EmitUpdateSkipMask(il, nodeLocs[i]!, vZero, mmLoc!, skipMaskLoc!, inst.SkipWhenAllZero, inst.SkipWhenAllNonZero);
 
             if (skipNodeLbl.HasValue)
                 il.MarkLabel(skipNodeLbl.Value);
         }
 
-        EmitStoreOutputs(il, outputs, nodeLocs, argPlanarOut: 6, argInterleavedOut: 7, elemOff, vIdx);
+        EmitStoreOutputs(il, flat, outputs, nodeLocs, vZero, vOne, argPlanarOut: 6, argInterleavedOut: 7, elemOff, vIdx);
 
         il.Emit(OpCodes.Ldloc, vIdx);
         il.Emit(OpCodes.Ldc_I4_1);
@@ -511,6 +628,284 @@ internal static unsafe class GraphKernelCompiler2
         il.Emit(OpCodes.Ret);
 
         return dm.CreateDelegate<Avx2PointsKernel>();
+    }
+
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Guarded by RuntimeFeature.IsDynamicCodeSupported in CanCompile.")]
+    private static Avx2PlanarPointsKernel CompilePlanarPoints(CompiledGraph2 graph)
+    {
+        var dm = new DynamicMethod(
+            $"Fn2PlanarPts_{graph.Nodes.Count}_{graph.OutputCount}",
+            typeof(void),
+            [
+                typeof(OctaveOrigin*), // arg 0: origins
+                typeof(float),         // arg 1: originXf
+                typeof(float),         // arg 2: originYf
+                typeof(float),         // arg 3: originZf
+                typeof(float**),       // arg 4: planarInPtrs
+                typeof(float*),        // arg 5: singleOut
+                typeof(int)            // arg 6: vectorCount
+            ],
+            typeof(GraphKernelCompiler2).Module,
+            skipVisibility: true);
+        dm.InitLocals = false;
+
+        ILGenerator il = dm.GetILGenerator();
+        var flat = graph.FlatInstructions;
+        var templates = graph.OctaveTemplates;
+        var deps = graph.NodeDependencies;
+        var outputs = graph.Outputs;
+        int nLen = flat.Length;
+
+        LocalBuilder vZero = il.DeclareLocal(VecF);
+        LocalBuilder vOne = il.DeclareLocal(VecF);
+        LocalBuilder vSignMask = il.DeclareLocal(VecF);
+        LocalBuilder vTmp = il.DeclareLocal(VecF);
+        LocalBuilder vIn0 = il.DeclareLocal(VecF);
+        LocalBuilder vIn1 = il.DeclareLocal(VecF);
+        LocalBuilder vIn2 = il.DeclareLocal(VecF);
+        LocalBuilder byteOff = il.DeclareLocal(typeof(nint));
+        LocalBuilder byteEnd = il.DeclareLocal(typeof(nint));
+
+        il.Emit(OpCodes.Call, VecFZero);
+        il.Emit(OpCodes.Stloc, vZero);
+        il.Emit(OpCodes.Ldc_R4, 1f);
+        il.Emit(OpCodes.Call, VecCreateF);
+        il.Emit(OpCodes.Stloc, vOne);
+
+        // Only initialize vSignMask if any node actually needs it:
+        bool needsSignMask = false;
+        bool needOrigX = false, needOrigY = false, needOrigZ = false;
+        byte usedSpatial = 0;
+        var channelUsed = new bool[graph.InputCount];
+        for (int i = 0; i < nLen; i++)
+        {
+            ref readonly var n = ref flat[i];
+            usedSpatial |= deps[i];
+            if (n.Op is GraphOp2.Negate or GraphOp2.Abs)
+                needsSignMask = true;
+            else if (n.Op is GraphOp2.Noise2D or GraphOp2.Noise3D && n.FractalType is FractalType2.Ridged or FractalType2.Billow)
+                needsSignMask = true;
+            else if (n.Op == GraphOp2.Input)
+            {
+                if (n.InputIndex == 0) needOrigX = true;
+                else if (n.InputIndex == 1) needOrigY = true;
+                else if (n.InputIndex == 2) needOrigZ = true;
+                if ((uint)n.InputIndex < (uint)channelUsed.Length)
+                    channelUsed[n.InputIndex] = true;
+            }
+        }
+        for (int s = 0; s < templates.Length; s++)
+        {
+            ref readonly var t = ref templates[s];
+            if (t.FractalType is FractalType2.Ridged or FractalType2.Billow)
+                needsSignMask = true;
+            if (t.IsAffineFolded)
+            {
+                if ((t.M00 != 0f || t.M10 != 0f || t.M20 != 0f) && channelUsed.Length > 0) channelUsed[0] = true;
+                if ((t.M01 != 0f || t.M11 != 0f || t.M21 != 0f) && channelUsed.Length > 1) channelUsed[1] = true;
+                if ((t.M02 != 0f || t.M12 != 0f || t.M22 != 0f) && channelUsed.Length > 2) channelUsed[2] = true;
+            }
+        }
+        if ((usedSpatial & CompiledGraph2.DepX) != 0 && channelUsed.Length > 0) channelUsed[0] = true;
+        if ((usedSpatial & CompiledGraph2.DepY) != 0 && channelUsed.Length > 1) channelUsed[1] = true;
+        if ((usedSpatial & CompiledGraph2.DepZ) != 0 && channelUsed.Length > 2) channelUsed[2] = true;
+
+        if (needsSignMask)
+        {
+            il.Emit(OpCodes.Ldc_R4, -0.0f);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vSignMask);
+        }
+
+        // Hoist origin vector broadcasts outside the 8-vector loop (only for axes actually read by Input nodes):
+        LocalBuilder? vOrigX = null, vOrigY = null, vOrigZ = null;
+        if (needOrigX)
+        {
+            vOrigX = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vOrigX);
+        }
+        if (needOrigY)
+        {
+            vOrigY = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldarg_2);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vOrigY);
+        }
+        if (needOrigZ)
+        {
+            vOrigZ = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldarg_3);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vOrigZ);
+        }
+
+        // Hoist planar input channel pointers outside the vector loop (eliminates double-indirection per vector!):
+        var chPtrLocs = new LocalBuilder?[graph.InputCount];
+        for (int ch = 0; ch < graph.InputCount; ch++)
+        {
+            if (!channelUsed[ch]) continue;
+            var pLoc = il.DeclareLocal(typeof(float*));
+            chPtrLocs[ch] = pLoc;
+            il.Emit(OpCodes.Ldarg_S, (byte)4);
+            if (ch != 0)
+            {
+                il.Emit(OpCodes.Ldc_I4, ch * sizeof(nint));
+                il.Emit(OpCodes.Add);
+            }
+            il.Emit(OpCodes.Ldind_I);
+            il.Emit(OpCodes.Stloc, pLoc);
+        }
+
+        ulong skippableMask = 0UL;
+        if (nLen <= 64)
+        {
+            for (int i = 0; i < nLen; i++)
+                skippableMask |= flat[i].SkipWhenAllZero | flat[i].SkipWhenAllNonZero;
+        }
+        bool hasSkips = skippableMask != 0UL;
+        LocalBuilder? skipMaskLoc = hasSkips ? il.DeclareLocal(typeof(ulong)) : null;
+        LocalBuilder? mmLoc = hasSkips ? il.DeclareLocal(typeof(int)) : null;
+
+        var hoisted = new bool[nLen];
+        for (int i = 0; i < nLen; i++)
+        {
+            if (flat[i].Op == GraphOp2.Constant)
+            {
+                hoisted[i] = true;
+                continue;
+            }
+            bool operandsHoisted =
+                (flat[i].A < 0 || hoisted[flat[i].A]) &&
+                (flat[i].B < 0 || hoisted[flat[i].B]) &&
+                (flat[i].C < 0 || hoisted[flat[i].C]);
+            if (operandsHoisted && deps[i] == 0 && (!hasSkips || (skippableMask & (1UL << i)) == 0))
+                hoisted[i] = true;
+        }
+
+        var nodeLocs = AllocateNodeLocals(il, flat, outputs, hoisted);
+
+        for (int i = 0; i < nLen; i++)
+        {
+            if (hoisted[i] && flat[i].Op != GraphOp2.Constant)
+            {
+                EmitNodeBody(
+                    il, flat, i, templates, nodeLocs,
+                    vZero, vOne, vSignMask, vTmp,
+                    isGridMode: false, vIn0, vIn1, vIn2,
+                    rbX: null, rbY: null, rbZ: null,
+                    argOrigins: 0, argOx: 1, argOy: 2, argOz: 3,
+                    argExtraOrPlanarIn: 4, argInterleavedIn: 255, inputCount: graph.InputCount,
+                    elemOff: byteOff, vIdx: byteOff,
+                    skipMaskLoc: null,
+                    planarOnlyPtrs: chPtrLocs, vOrigX: vOrigX, vOrigY: vOrigY, vOrigZ: vOrigZ);
+            }
+        }
+
+        Label endLoop = il.DefineLabel();
+        Label loopStart = il.DefineLabel();
+        il.Emit(OpCodes.Ldarg_S, (byte)6);
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Ble, endLoop);
+
+        // byteOff = 0; byteEnd = (nint)vectorCount << 5 (32 bytes per Vector256<float>):
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Conv_I);
+        il.Emit(OpCodes.Stloc, byteOff);
+        il.Emit(OpCodes.Ldarg_S, (byte)6);
+        il.Emit(OpCodes.Conv_I);
+        il.Emit(OpCodes.Ldc_I4_5);
+        il.Emit(OpCodes.Shl);
+        il.Emit(OpCodes.Stloc, byteEnd);
+
+        il.MarkLabel(loopStart);
+
+        // Direct planar vector loads using hoisted pointers + byteOff (zero null checks, zero movsxd):
+        if (chPtrLocs.Length > 0 && chPtrLocs[0] is not null)
+        {
+            il.Emit(OpCodes.Ldloc, chPtrLocs[0]!);
+            il.Emit(OpCodes.Ldloc, byteOff);
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Call, AvxLoad);
+            il.Emit(OpCodes.Stloc, vIn0);
+        }
+        if (chPtrLocs.Length > 1 && chPtrLocs[1] is not null)
+        {
+            il.Emit(OpCodes.Ldloc, chPtrLocs[1]!);
+            il.Emit(OpCodes.Ldloc, byteOff);
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Call, AvxLoad);
+            il.Emit(OpCodes.Stloc, vIn1);
+        }
+        if (chPtrLocs.Length > 2 && chPtrLocs[2] is not null)
+        {
+            il.Emit(OpCodes.Ldloc, chPtrLocs[2]!);
+            il.Emit(OpCodes.Ldloc, byteOff);
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Call, AvxLoad);
+            il.Emit(OpCodes.Stloc, vIn2);
+        }
+
+        if (hasSkips)
+        {
+            il.Emit(OpCodes.Ldc_I8, 0L);
+            il.Emit(OpCodes.Stloc, skipMaskLoc!);
+        }
+
+        for (int i = 0; i < nLen; i++)
+        {
+            if (hoisted[i]) continue;
+
+            ref readonly var inst = ref flat[i];
+            Label? skipNodeLbl = null;
+            if (hasSkips && (skippableMask & (1UL << i)) != 0)
+            {
+                skipNodeLbl = il.DefineLabel();
+                il.Emit(OpCodes.Ldloc, skipMaskLoc!);
+                il.Emit(OpCodes.Ldc_I8, unchecked((long)(1UL << i)));
+                il.Emit(OpCodes.And);
+                il.Emit(OpCodes.Brtrue, skipNodeLbl.Value);
+            }
+
+            EmitNodeBody(
+                il, flat, i, templates, nodeLocs,
+                vZero, vOne, vSignMask, vTmp,
+                isGridMode: false, vIn0, vIn1, vIn2,
+                rbX: null, rbY: null, rbZ: null,
+                argOrigins: 0, argOx: 1, argOy: 2, argOz: 3,
+                argExtraOrPlanarIn: 4, argInterleavedIn: 255, inputCount: graph.InputCount,
+                elemOff: byteOff, vIdx: byteOff,
+                skipMaskLoc: hasSkips ? skipMaskLoc : null,
+                planarOnlyPtrs: chPtrLocs, vOrigX: vOrigX, vOrigY: vOrigY, vOrigZ: vOrigZ);
+
+            if (hasSkips && (inst.SkipWhenAllZero | inst.SkipWhenAllNonZero) != 0)
+                EmitUpdateSkipMask(il, nodeLocs[i]!, vZero, mmLoc!, skipMaskLoc!, inst.SkipWhenAllZero, inst.SkipWhenAllNonZero);
+
+            if (skipNodeLbl.HasValue)
+                il.MarkLabel(skipNodeLbl.Value);
+        }
+
+        // Direct single contiguous output store: Avx.Store((float*)((byte*)singleOut + byteOff), output0)
+        il.Emit(OpCodes.Ldarg_S, (byte)5);
+        il.Emit(OpCodes.Ldloc, byteOff);
+        il.Emit(OpCodes.Add);
+        EmitLoadNode(il, outputs[0], flat, nodeLocs, vZero, vOne);
+        il.Emit(OpCodes.Call, AvxStore);
+
+        // byteOff += 32; if (byteOff < byteEnd) goto loopStart;
+        il.Emit(OpCodes.Ldloc, byteOff);
+        il.Emit(OpCodes.Ldc_I4, 32);
+        il.Emit(OpCodes.Add);
+        il.Emit(OpCodes.Dup);
+        il.Emit(OpCodes.Stloc, byteOff);
+        il.Emit(OpCodes.Ldloc, byteEnd);
+        il.Emit(OpCodes.Blt, loopStart);
+
+        il.MarkLabel(endLoop);
+        il.Emit(OpCodes.Ret);
+
+        return dm.CreateDelegate<Avx2PlanarPointsKernel>();
     }
 
     private static void EmitRowBaseScalar(
@@ -610,10 +1005,10 @@ internal static unsafe class GraphKernelCompiler2
 
     private static void EmitNodeBody(
         ILGenerator il,
-        in CompiledGraph2.FlatInst inst,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat,
         int nodeId,
         ReadOnlySpan<GraphOctaveTemplate> templates,
-        LocalBuilder[] locs,
+        LocalBuilder?[] locs,
         LocalBuilder vZero, LocalBuilder vOne, LocalBuilder vSignMask, LocalBuilder vTmp,
         bool isGridMode,
         LocalBuilder vIn0, LocalBuilder vIn1, LocalBuilder vIn2,
@@ -621,33 +1016,44 @@ internal static unsafe class GraphKernelCompiler2
         byte argOrigins, byte argOx, byte argOy, byte argOz,
         byte argExtraOrPlanarIn, byte argInterleavedIn, int inputCount,
         LocalBuilder elemOff, LocalBuilder vIdx,
-        LocalBuilder? skipMaskLoc)
+        LocalBuilder? skipMaskLoc,
+        LocalBuilder?[]? planarOnlyPtrs,
+        LocalBuilder? vOrigX, LocalBuilder? vOrigY, LocalBuilder? vOrigZ)
     {
+        ref readonly var inst = ref flat[nodeId];
         switch (inst.Op)
         {
             case GraphOp2.Constant:
-                if (inst.Constant == 0f)
-                {
-                    il.Emit(OpCodes.Ldloc, vZero);
-                }
-                else
-                {
-                    il.Emit(OpCodes.Ldc_R4, inst.Constant);
-                    il.Emit(OpCodes.Call, VecCreateF);
-                }
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                // Constants are inlined directly at use sites via EmitLoadNode.
                 break;
 
             case GraphOp2.Input:
                 if (inst.InputIndex is 0 or 1 or 2)
                 {
-                    byte argOrig = inst.InputIndex == 0 ? argOx : (inst.InputIndex == 1 ? argOy : argOz);
+                    LocalBuilder? vOrig = inst.InputIndex == 0 ? vOrigX : (inst.InputIndex == 1 ? vOrigY : vOrigZ);
                     LocalBuilder vCoord = inst.InputIndex == 0 ? vIn0 : (inst.InputIndex == 1 ? vIn1 : vIn2);
-                    il.Emit(OpCodes.Ldarg_S, argOrig);
-                    il.Emit(OpCodes.Call, VecCreateF);
+                    if (vOrig is not null)
+                    {
+                        il.Emit(OpCodes.Ldloc, vOrig);
+                    }
+                    else
+                    {
+                        byte argOrig = inst.InputIndex == 0 ? argOx : (inst.InputIndex == 1 ? argOy : argOz);
+                        il.Emit(OpCodes.Ldarg_S, argOrig);
+                        il.Emit(OpCodes.Call, VecCreateF);
+                    }
                     il.Emit(OpCodes.Ldloc, vCoord);
                     il.Emit(OpCodes.Call, AvxAdd);
-                    il.Emit(OpCodes.Stloc, locs[nodeId]);
+                    il.Emit(OpCodes.Stloc, locs[nodeId]!);
+                }
+                else if (planarOnlyPtrs is not null)
+                {
+                    // Planar-only fast path: elemOff is already a byte offset, channel pointer is hoisted.
+                    il.Emit(OpCodes.Ldloc, planarOnlyPtrs[inst.InputIndex]!);
+                    il.Emit(OpCodes.Ldloc, elemOff);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Call, AvxLoad);
+                    il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 }
                 else if (isGridMode)
                 {
@@ -665,147 +1071,149 @@ internal static unsafe class GraphKernelCompiler2
                     il.Emit(OpCodes.Shl);
                     il.Emit(OpCodes.Add);
                     il.Emit(OpCodes.Call, AvxLoad);
-                    il.Emit(OpCodes.Stloc, locs[nodeId]);
+                    il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 }
                 else
                 {
-                    EmitLoadInputChannel(il, inst.InputIndex, inputCount, argExtraOrPlanarIn, argInterleavedIn, elemOff, vIdx, locs[nodeId]);
+                    EmitLoadInputChannel(il, inst.InputIndex, inputCount, argExtraOrPlanarIn, argInterleavedIn, elemOff, vIdx, locs[nodeId]!);
                 }
                 break;
 
             case GraphOp2.Add:
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
-                il.Emit(OpCodes.Ldloc, locs[inst.B]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
+                EmitLoadNode(il, inst.B, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, AvxAdd);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Subtract:
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
-                il.Emit(OpCodes.Ldloc, locs[inst.B]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
+                EmitLoadNode(il, inst.B, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, AvxSub);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Multiply:
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
-                il.Emit(OpCodes.Ldloc, locs[inst.B]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
+                EmitLoadNode(il, inst.B, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, AvxMul);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.MultiplyAdd:
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
-                il.Emit(OpCodes.Ldloc, locs[inst.B]);
-                il.Emit(OpCodes.Ldloc, locs[inst.C]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
+                EmitLoadNode(il, inst.B, flat, locs, vZero, vOne);
+                EmitLoadNode(il, inst.C, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, FmaMulAdd);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Divide:
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
-                il.Emit(OpCodes.Ldloc, locs[inst.B]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
+                EmitLoadNode(il, inst.B, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, AvxDiv);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Negate:
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Ldloc, vSignMask);
                 il.Emit(OpCodes.Call, AvxXor);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Abs:
                 il.Emit(OpCodes.Ldloc, vSignMask);
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, AvxAndNot);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Min:
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
-                il.Emit(OpCodes.Ldloc, locs[inst.B]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
+                EmitLoadNode(il, inst.B, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, AvxMin);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Max:
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
-                il.Emit(OpCodes.Ldloc, locs[inst.B]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
+                EmitLoadNode(il, inst.B, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, AvxMax);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Floor:
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, AvxFloor);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Sqrt:
                 il.Emit(OpCodes.Ldloc, vZero);
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, AvxMax);
                 il.Emit(OpCodes.Call, AvxSqrt);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.LessThan:
-                EmitCompare(il, AvxCmpLt, locs[inst.A], locs[inst.B], vOne, locs[nodeId]);
+                EmitCompare(il, AvxCmpLt, inst.A, inst.B, flat, locs, vZero, vOne, locs[nodeId]!);
                 break;
             case GraphOp2.LessThanOrEqual:
-                EmitCompare(il, AvxCmpLe, locs[inst.A], locs[inst.B], vOne, locs[nodeId]);
+                EmitCompare(il, AvxCmpLe, inst.A, inst.B, flat, locs, vZero, vOne, locs[nodeId]!);
                 break;
             case GraphOp2.GreaterThan:
-                EmitCompare(il, AvxCmpGt, locs[inst.A], locs[inst.B], vOne, locs[nodeId]);
+                EmitCompare(il, AvxCmpGt, inst.A, inst.B, flat, locs, vZero, vOne, locs[nodeId]!);
                 break;
             case GraphOp2.GreaterThanOrEqual:
-                EmitCompare(il, AvxCmpGe, locs[inst.A], locs[inst.B], vOne, locs[nodeId]);
+                EmitCompare(il, AvxCmpGe, inst.A, inst.B, flat, locs, vZero, vOne, locs[nodeId]!);
                 break;
 
             case GraphOp2.Not:
-                il.Emit(OpCodes.Ldloc, locs[inst.A]);
+                EmitLoadNode(il, inst.A, flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Ldloc, vZero);
                 il.Emit(OpCodes.Call, AvxCmpEq);
                 il.Emit(OpCodes.Ldloc, vOne);
                 il.Emit(OpCodes.Call, AvxAnd);
-                il.Emit(OpCodes.Stloc, locs[nodeId]);
+                il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 break;
 
             case GraphOp2.And:
-                EmitLogical(il, isAnd: true, inst.A, inst.B, locs, vZero, vOne, skipMaskLoc, locs[nodeId]);
+                EmitLogical(il, isAnd: true, inst.A, inst.B, flat, locs, vZero, vOne, skipMaskLoc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Or:
-                EmitLogical(il, isAnd: false, inst.A, inst.B, locs, vZero, vOne, skipMaskLoc, locs[nodeId]);
+                EmitLogical(il, isAnd: false, inst.A, inst.B, flat, locs, vZero, vOne, skipMaskLoc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Select:
-                EmitSelect(il, inst.A, inst.B, inst.C, locs, vZero, skipMaskLoc, locs[nodeId]);
+                EmitSelect(il, inst.A, inst.B, inst.C, flat, locs, vZero, vOne, skipMaskLoc, locs[nodeId]!);
                 break;
 
             case GraphOp2.Noise2D:
                 EmitNoise(
-                    il, is3D: false, in inst, templates, locs,
-                    vZero, vSignMask, vTmp, isGridMode, vIn0, vIn1, vIn2,
-                    rbX, rbY, rbZ, argOrigins, locs[nodeId]);
+                    il, is3D: false, in inst, flat, templates, locs,
+                    vZero, vOne, vSignMask, vTmp, isGridMode, vIn0, vIn1, vIn2,
+                    rbX, rbY, rbZ, argOrigins, locs[nodeId]!);
                 break;
 
             case GraphOp2.Noise3D:
                 EmitNoise(
-                    il, is3D: true, in inst, templates, locs,
-                    vZero, vSignMask, vTmp, isGridMode, vIn0, vIn1, vIn2,
-                    rbX, rbY, rbZ, argOrigins, locs[nodeId]);
+                    il, is3D: true, in inst, flat, templates, locs,
+                    vZero, vOne, vSignMask, vTmp, isGridMode, vIn0, vIn1, vIn2,
+                    rbX, rbY, rbZ, argOrigins, locs[nodeId]!);
                 break;
         }
     }
 
     private static void EmitCompare(
-        ILGenerator il, MethodInfo cmp, LocalBuilder a, LocalBuilder b, LocalBuilder vOne, LocalBuilder dst)
+        ILGenerator il, MethodInfo cmp, int a, int b,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat, LocalBuilder?[] locs,
+        LocalBuilder vZero, LocalBuilder vOne, LocalBuilder dst)
     {
-        il.Emit(OpCodes.Ldloc, a);
-        il.Emit(OpCodes.Ldloc, b);
+        EmitLoadNode(il, a, flat, locs, vZero, vOne);
+        EmitLoadNode(il, b, flat, locs, vZero, vOne);
         il.Emit(OpCodes.Call, cmp);
         il.Emit(OpCodes.Ldloc, vOne);
         il.Emit(OpCodes.Call, AvxAnd);
@@ -813,7 +1221,8 @@ internal static unsafe class GraphKernelCompiler2
     }
 
     private static void EmitLogical(
-        ILGenerator il, bool isAnd, int a, int b, LocalBuilder[] locs,
+        ILGenerator il, bool isAnd, int a, int b,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat, LocalBuilder?[] locs,
         LocalBuilder vZero, LocalBuilder vOne, LocalBuilder? skipMaskLoc, LocalBuilder dst)
     {
         Label? done = null;
@@ -831,10 +1240,10 @@ internal static unsafe class GraphKernelCompiler2
             il.MarkLabel(evalBoth);
         }
 
-        il.Emit(OpCodes.Ldloc, locs[a]);
+        EmitLoadNode(il, a, flat, locs, vZero, vOne);
         il.Emit(OpCodes.Ldloc, vZero);
         il.Emit(OpCodes.Call, AvxCmpNe);
-        il.Emit(OpCodes.Ldloc, locs[b]);
+        EmitLoadNode(il, b, flat, locs, vZero, vOne);
         il.Emit(OpCodes.Ldloc, vZero);
         il.Emit(OpCodes.Call, AvxCmpNe);
         il.Emit(OpCodes.Call, isAnd ? AvxAnd : AvxOr);
@@ -847,8 +1256,9 @@ internal static unsafe class GraphKernelCompiler2
     }
 
     private static void EmitSelect(
-        ILGenerator il, int cond, int ifTrue, int ifFalse, LocalBuilder[] locs,
-        LocalBuilder vZero, LocalBuilder? skipMaskLoc, LocalBuilder dst)
+        ILGenerator il, int cond, int ifTrue, int ifFalse,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat, LocalBuilder?[] locs,
+        LocalBuilder vZero, LocalBuilder vOne, LocalBuilder? skipMaskLoc, LocalBuilder dst)
     {
         Label? done = null;
         if (skipMaskLoc is not null && ifTrue < 64 && ifFalse < 64)
@@ -857,22 +1267,22 @@ internal static unsafe class GraphKernelCompiler2
             Label doBlend = il.DefineLabel();
             done = il.DefineLabel();
 
-            // If ifFalse was skipped -> result = locs[ifTrue]
+            // If ifFalse was skipped -> result = ifTrue
             il.Emit(OpCodes.Ldloc, skipMaskLoc);
             il.Emit(OpCodes.Ldc_I8, unchecked((long)(1UL << ifFalse)));
             il.Emit(OpCodes.And);
             il.Emit(OpCodes.Brfalse, checkTrueSkipped);
-            il.Emit(OpCodes.Ldloc, locs[ifTrue]);
+            EmitLoadNode(il, ifTrue, flat, locs, vZero, vOne);
             il.Emit(OpCodes.Stloc, dst);
             il.Emit(OpCodes.Br, done.Value);
 
             il.MarkLabel(checkTrueSkipped);
-            // If ifTrue was skipped -> result = locs[ifFalse]
+            // If ifTrue was skipped -> result = ifFalse
             il.Emit(OpCodes.Ldloc, skipMaskLoc);
             il.Emit(OpCodes.Ldc_I8, unchecked((long)(1UL << ifTrue)));
             il.Emit(OpCodes.And);
             il.Emit(OpCodes.Brfalse, doBlend);
-            il.Emit(OpCodes.Ldloc, locs[ifFalse]);
+            EmitLoadNode(il, ifFalse, flat, locs, vZero, vOne);
             il.Emit(OpCodes.Stloc, dst);
             il.Emit(OpCodes.Br, done.Value);
 
@@ -880,9 +1290,9 @@ internal static unsafe class GraphKernelCompiler2
         }
 
         // Avx.BlendVariable(ifFalse, ifTrue, CompareNotEqual(cond, zero))
-        il.Emit(OpCodes.Ldloc, locs[ifFalse]);
-        il.Emit(OpCodes.Ldloc, locs[ifTrue]);
-        il.Emit(OpCodes.Ldloc, locs[cond]);
+        EmitLoadNode(il, ifFalse, flat, locs, vZero, vOne);
+        EmitLoadNode(il, ifTrue, flat, locs, vZero, vOne);
+        EmitLoadNode(il, cond, flat, locs, vZero, vOne);
         il.Emit(OpCodes.Ldloc, vZero);
         il.Emit(OpCodes.Call, AvxCmpNe);
         il.Emit(OpCodes.Call, AvxBlendVar);
@@ -932,8 +1342,9 @@ internal static unsafe class GraphKernelCompiler2
 
     private static void EmitNoise(
         ILGenerator il, bool is3D, in CompiledGraph2.FlatInst inst,
-        ReadOnlySpan<GraphOctaveTemplate> templates, LocalBuilder[] locs,
-        LocalBuilder vZero, LocalBuilder vSignMask, LocalBuilder vTmp,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat,
+        ReadOnlySpan<GraphOctaveTemplate> templates, LocalBuilder?[] locs,
+        LocalBuilder vZero, LocalBuilder vOne, LocalBuilder vSignMask, LocalBuilder vTmp,
         bool isGridMode, LocalBuilder vIn0, LocalBuilder vIn1, LocalBuilder vIn2,
         LocalBuilder?[]? rbX, LocalBuilder?[]? rbY, LocalBuilder?[]? rbZ,
         byte argOrigins, LocalBuilder dstLoc)
@@ -945,10 +1356,6 @@ internal static unsafe class GraphKernelCompiler2
             il.Emit(OpCodes.Stloc, dstLoc);
             return;
         }
-
-        LocalBuilder cx = inst.IsAffineFolded ? vIn0 : locs[inst.A];
-        LocalBuilder cy = inst.IsAffineFolded ? vIn1 : locs[inst.B];
-        LocalBuilder cz = inst.IsAffineFolded ? vIn2 : (is3D ? locs[inst.C] : vZero);
 
         for (int o = 0; o < count; o++)
         {
@@ -971,15 +1378,15 @@ internal static unsafe class GraphKernelCompiler2
             // 2. Folded affine coordinate evaluation ux, uy[, uz]:
             if (isGridMode && t.IsAffineFolded && rbX is not null)
             {
-                EmitAxisFromRowBase(il, cx, t.M00, rbX[slot]!);
-                EmitAxisFromRowBase(il, cx, t.M10, rbY![slot]!);
-                if (is3D) EmitAxisFromRowBase(il, cx, t.M20, rbZ![slot]!);
+                EmitAxisFromRowBase(il, vIn0, t.M00, rbX[slot]!);
+                EmitAxisFromRowBase(il, vIn0, t.M10, rbY![slot]!);
+                if (is3D) EmitAxisFromRowBase(il, vIn0, t.M20, rbZ![slot]!);
             }
             else
             {
-                EmitAxisFull(il, cx, cy, cz, t.M00, t.M01, t.M02, argOrigins, slot, OffFracX, t.IsAffineFolded, vZero, vTmp);
-                EmitAxisFull(il, cx, cy, cz, t.M10, t.M11, t.M12, argOrigins, slot, OffFracY, t.IsAffineFolded, vZero, vTmp);
-                if (is3D) EmitAxisFull(il, cx, cy, cz, t.M20, t.M21, t.M22, argOrigins, slot, OffFracZ, t.IsAffineFolded, vZero, vTmp);
+                EmitAxisFull(il, inst.IsAffineFolded, inst.A, inst.B, is3D ? inst.C : -1, flat, locs, vIn0, vIn1, vIn2, t.M00, t.M01, t.M02, argOrigins, slot, OffFracX, t.IsAffineFolded, vZero, vOne, vTmp);
+                EmitAxisFull(il, inst.IsAffineFolded, inst.A, inst.B, is3D ? inst.C : -1, flat, locs, vIn0, vIn1, vIn2, t.M10, t.M11, t.M12, argOrigins, slot, OffFracY, t.IsAffineFolded, vZero, vOne, vTmp);
+                if (is3D) EmitAxisFull(il, inst.IsAffineFolded, inst.A, inst.B, inst.C, flat, locs, vIn0, vIn1, vIn2, t.M20, t.M21, t.M22, argOrigins, slot, OffFracZ, t.IsAffineFolded, vZero, vOne, vTmp);
             }
 
             // 3. Specialized unrolled kernel call (zero runtime switch!):
@@ -1092,10 +1499,13 @@ internal static unsafe class GraphKernelCompiler2
 
     private static void EmitAxisFull(
         ILGenerator il,
-        LocalBuilder cx, LocalBuilder cy, LocalBuilder cz,
+        bool isAffineFolded,
+        int nodeA, int nodeB, int nodeC,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat, LocalBuilder?[] locs,
+        LocalBuilder vIn0, LocalBuilder vIn1, LocalBuilder vIn2,
         float m0, float m1, float m2,
         byte argOrigins, int slot, int fracOff,
-        bool hasFrac, LocalBuilder vZero, LocalBuilder vTmp)
+        bool hasFrac, LocalBuilder vZero, LocalBuilder vOne, LocalBuilder vTmp)
     {
         bool hasAcc = false;
         if (hasFrac)
@@ -1105,12 +1515,34 @@ internal static unsafe class GraphKernelCompiler2
             hasAcc = true;
         }
 
-        void AccumTerm(LocalBuilder v, float coeff)
+        static void EmitLoadCoord(
+            ILGenerator il, bool isAffineFolded, int nodeA, int nodeB, int nodeC,
+            ReadOnlySpan<CompiledGraph2.FlatInst> flat, LocalBuilder?[] locs,
+            LocalBuilder vIn0, LocalBuilder vIn1, LocalBuilder vIn2, LocalBuilder vZero, LocalBuilder vOne,
+            int axis)
         {
-            if (coeff == 0f) return;
+            if (isAffineFolded)
+            {
+                il.Emit(OpCodes.Ldloc, axis == 0 ? vIn0 : (axis == 1 ? vIn1 : vIn2));
+            }
+            else
+            {
+                int nid = axis == 0 ? nodeA : (axis == 1 ? nodeB : nodeC);
+                if (nid >= 0)
+                    EmitLoadNode(il, nid, flat, locs, vZero, vOne);
+                else
+                    il.Emit(OpCodes.Ldloc, vZero);
+            }
+        }
+
+        for (int pass = 0; pass < 3; pass++)
+        {
+            int axis = 2 - pass;
+            float coeff = axis == 2 ? m2 : (axis == 1 ? m1 : m0);
+            if (coeff == 0f) continue;
             if (!hasAcc)
             {
-                il.Emit(OpCodes.Ldloc, v);
+                EmitLoadCoord(il, isAffineFolded, nodeA, nodeB, nodeC, flat, locs, vIn0, vIn1, vIn2, vZero, vOne, axis);
                 if (coeff != 1f)
                 {
                     il.Emit(OpCodes.Ldc_R4, coeff);
@@ -1122,7 +1554,7 @@ internal static unsafe class GraphKernelCompiler2
             else
             {
                 il.Emit(OpCodes.Stloc, vTmp);
-                il.Emit(OpCodes.Ldloc, v);
+                EmitLoadCoord(il, isAffineFolded, nodeA, nodeB, nodeC, flat, locs, vIn0, vIn1, vIn2, vZero, vOne, axis);
                 il.Emit(OpCodes.Ldc_R4, coeff);
                 il.Emit(OpCodes.Call, VecCreateF);
                 il.Emit(OpCodes.Ldloc, vTmp);
@@ -1130,18 +1562,16 @@ internal static unsafe class GraphKernelCompiler2
             }
         }
 
-        AccumTerm(cz, m2);
-        AccumTerm(cy, m1);
-        AccumTerm(cx, m0);
-
         if (!hasAcc)
             il.Emit(OpCodes.Ldloc, vZero);
     }
 
     private static void EmitStoreOutputs(
         ILGenerator il,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat,
         System.Collections.Generic.IReadOnlyList<int> outputs,
-        LocalBuilder[] locs,
+        LocalBuilder?[] locs,
+        LocalBuilder vZero, LocalBuilder vOne,
         byte argPlanarOut, byte argInterleavedOut,
         LocalBuilder elemOff, LocalBuilder vIdx)
     {
@@ -1152,7 +1582,7 @@ internal static unsafe class GraphKernelCompiler2
         il.Emit(OpCodes.Ldarg_S, argPlanarOut);
         il.Emit(OpCodes.Brfalse, doInterleaved);
 
-        // Planar stores: Avx.Store(planarOutPtrs[c] + elemOff, locs[outputs[c]])
+        // Planar stores: Avx.Store(planarOutPtrs[c] + elemOff, output[c])
         for (int c = 0; c < k; c++)
         {
             il.Emit(OpCodes.Ldarg_S, argPlanarOut);
@@ -1166,7 +1596,7 @@ internal static unsafe class GraphKernelCompiler2
             il.Emit(OpCodes.Ldc_I4_2);
             il.Emit(OpCodes.Shl);
             il.Emit(OpCodes.Add);
-            il.Emit(OpCodes.Ldloc, locs[outputs[c]]);
+            EmitLoadNode(il, outputs[c], flat, locs, vZero, vOne);
             il.Emit(OpCodes.Call, AvxStore);
         }
         il.Emit(OpCodes.Br, done);
@@ -1179,25 +1609,25 @@ internal static unsafe class GraphKernelCompiler2
             il.Emit(OpCodes.Ldc_I4_2);
             il.Emit(OpCodes.Shl);
             il.Emit(OpCodes.Add);
-            il.Emit(OpCodes.Ldloc, locs[outputs[0]]);
+            EmitLoadNode(il, outputs[0], flat, locs, vZero, vOne);
             il.Emit(OpCodes.Call, AvxStore);
         }
         else if (k == 2)
         {
             il.Emit(OpCodes.Ldarg_S, argInterleavedOut);
             il.Emit(OpCodes.Ldloc, vIdx);
-            il.Emit(OpCodes.Ldloc, locs[outputs[0]]);
-            il.Emit(OpCodes.Ldloc, locs[outputs[1]]);
+            EmitLoadNode(il, outputs[0], flat, locs, vZero, vOne);
+            EmitLoadNode(il, outputs[1], flat, locs, vZero, vOne);
             il.Emit(OpCodes.Call, StoreInterleaved2Helper);
         }
         else if (k == 4)
         {
             il.Emit(OpCodes.Ldarg_S, argInterleavedOut);
             il.Emit(OpCodes.Ldloc, vIdx);
-            il.Emit(OpCodes.Ldloc, locs[outputs[0]]);
-            il.Emit(OpCodes.Ldloc, locs[outputs[1]]);
-            il.Emit(OpCodes.Ldloc, locs[outputs[2]]);
-            il.Emit(OpCodes.Ldloc, locs[outputs[3]]);
+            EmitLoadNode(il, outputs[0], flat, locs, vZero, vOne);
+            EmitLoadNode(il, outputs[1], flat, locs, vZero, vOne);
+            EmitLoadNode(il, outputs[2], flat, locs, vZero, vOne);
+            EmitLoadNode(il, outputs[3], flat, locs, vZero, vOne);
             il.Emit(OpCodes.Call, StoreInterleaved4Helper);
         }
         else
@@ -1208,7 +1638,7 @@ internal static unsafe class GraphKernelCompiler2
                 il.Emit(OpCodes.Ldloc, vIdx);
                 il.Emit(OpCodes.Ldc_I4, c);
                 il.Emit(OpCodes.Ldc_I4, k);
-                il.Emit(OpCodes.Ldloc, locs[outputs[c]]);
+                EmitLoadNode(il, outputs[c], flat, locs, vZero, vOne);
                 il.Emit(OpCodes.Call, StoreInterleavedChannelHelper);
             }
         }
