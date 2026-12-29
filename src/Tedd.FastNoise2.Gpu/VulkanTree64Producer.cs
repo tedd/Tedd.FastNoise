@@ -1,4 +1,7 @@
 using System;
+using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Silk.NET.Vulkan;
@@ -8,6 +11,14 @@ using Tedd.Voxtree;
 using Buffer = Silk.NET.Vulkan.Buffer;
 
 namespace Tedd.FastNoise2.Gpu;
+
+/// <summary>Per-chunk generation request for <see cref="VulkanTree64Producer.RecordBatch"/>.</summary>
+public readonly record struct Tree64ChunkRequest(
+    double OriginX,
+    double OriginY,
+    double OriginZ,
+    float Step = 1f,
+    int MinLeafLevel = 0);
 
 /// <summary>
 /// Compiles a <see cref="CompiledGraph2"/> into an indirect multi-level Vulkan compute pipeline that builds
@@ -25,16 +36,46 @@ public sealed unsafe class VulkanTree64Producer : IDisposable
 {
     private readonly Vk _vk;
     private readonly Device _device;
-    private readonly CompiledGraph2 _graph;
-    private readonly (int NodeId, int FirstFrameSlot, int FrameCount)[] _frameMap;
+    private readonly PrebakedOctaveSlot[] _octaveSlots;
     private readonly int _totalFrameSlots;
     private DescriptorSetLayout _setLayout;
     private DescriptorPool _pool;
     private PipelineLayout _layout;
     private Pipeline _initAndStepPipeline;
     private Pipeline _evalLevelPipeline;
+    private Pipeline _collapseLevelPipeline;
+    private Pipeline _compactLevelPipeline;
     private Pipeline _finalizePipeline;
     private bool _disposed;
+
+    [InlineArray(32)]
+    private struct FrameInline32
+    {
+        private GpuOctaveFrameStd430 _element0;
+    }
+
+    private readonly struct PrebakedOctaveSlot
+    {
+        public readonly GpuOctaveFrameStd430 Template;
+        public readonly double X0, Y0, Z0;
+        public readonly double X1, Y1, Z1;
+        public readonly double X2, Y2, Z2;
+        public readonly bool Is3D;
+
+        public PrebakedOctaveSlot(
+            in GpuOctaveFrameStd430 template,
+            double x0, double y0, double z0,
+            double x1, double y1, double z1,
+            double x2, double y2, double z2,
+            bool is3D)
+        {
+            Template = template;
+            X0 = x0; Y0 = y0; Z0 = z0;
+            X1 = x1; Y1 = y1; Z1 = z1;
+            X2 = x2; Y2 = y2; Z2 = z2;
+            Is3D = is3D;
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct TreePush
@@ -42,7 +83,7 @@ public sealed unsafe class VulkanTree64Producer : IDisposable
         public float OriginXf, OriginYf, OriginZf, Step;
         public uint Levels, ChildShift, MinLeafShift, PingPong; // PingPong: 0 = read QueueA/write QueueB, 1 = read QueueB/write QueueA
         public uint ActiveMaskLo, ActiveMaskHi, MaxNodes, MaxValues;
-        public uint SubMode, Pad1, Pad2, Pad3; // SubMode for init/step: 0 = init root, 1 = advance queue to indirect args
+        public uint SubMode, DepthIdx, Pad2, Pad3; // SubMode: 0=init, 1=advanceEval, 2=prepCollapse, 3=initCompact, 4=prepCompact
     }
 
     /// <summary>Compiles the specialized top-down GPU <see cref="Tree64{T}"/> compute pipelines for <paramref name="materialGraph"/>.</summary>
@@ -55,10 +96,10 @@ public sealed unsafe class VulkanTree64Producer : IDisposable
 
         _vk = vk;
         _device = device;
-        _graph = materialGraph;
 
         string graphGlsl = FastNoise2GlslGenerator.GenerateGraphFunctions(
-            materialGraph, out _frameMap, out _totalFrameSlots);
+            materialGraph, out var frameMap, out _totalFrameSlots);
+        _octaveSlots = BuildPrebakedOctaveSlots(materialGraph, frameMap, _totalFrameSlots);
 
         try
         {
@@ -101,6 +142,8 @@ public sealed unsafe class VulkanTree64Producer : IDisposable
 
             _initAndStepPipeline = BuildPipeline(BuildInitAndStepGlsl(), "fn2_tree64_step.comp");
             _evalLevelPipeline = BuildPipeline(BuildEvalLevelGlsl(graphGlsl), "fn2_tree64_eval.comp");
+            _collapseLevelPipeline = BuildPipeline(BuildCollapseLevelGlsl(), "fn2_tree64_collapse.comp");
+            _compactLevelPipeline = BuildPipeline(BuildCompactLevelGlsl(), "fn2_tree64_compact.comp");
             _finalizePipeline = BuildPipeline(BuildFinalizeGlsl(), "fn2_tree64_pack.comp");
         }
         catch
@@ -140,12 +183,16 @@ public sealed unsafe class VulkanTree64Producer : IDisposable
         maxValues = checked(1u << (levels * 3));
 
         // Layout in uint32 words:
-        // [0..7] = 8 header words (32B; IndirectDispatchArgs lives at byte offset 16 = word 4!)
+        // [0..31] = 32 header words (128B; IndirectDispatchArgs lives at byte offset 16 = word 4!)
         // QueueA: maxNodes * 4 words
         // QueueB: maxNodes * 4 words
         // TempNodes: maxNodes * 6 words
+        // NodeStatus: maxNodes * 1 word (0=Live, 1=Empty, 2|(mat<<2)=Uniform)
+        // OutNodeMap: maxNodes * 1 word
+        // CompactNodes: maxNodes * 6 words
         // TempValues: maxValues * 1 word
-        ulong totalWords = 8ul + (ulong)maxNodes * (4ul + 4ul + 6ul) + maxValues;
+        // CompactValues: maxValues * 1 word
+        ulong totalWords = 32ul + (ulong)maxNodes * 22ul + (ulong)maxValues * 2ul;
         return checked(totalWords * sizeof(uint));
     }
 
@@ -192,15 +239,24 @@ public sealed unsafe class VulkanTree64Producer : IDisposable
 
     private const string ScratchAccessorsGlsl = """
 // Scratch words layout:
-// [0]=nodeCount, [1]=valueCount, [2]=curQueueCount, [3]=nextQueueCount, [4..6]=indirectDispatchXYZ, [7]=overflowFlag
-// QueueA starts at word 8 (4 words per entry: nodeIdx, baseX, baseY, baseZ)
-// QueueB starts at word 8 + maxNodes * 4
-// TempNodes starts at word 8 + maxNodes * 8 (6 words per Tree64Node)
-// TempValues starts at word 8 + maxNodes * 14 (1 word per ushort value)
-uint queueABase(uint maxNodes) { return 8u; }
-uint queueBBase(uint maxNodes) { return 8u + maxNodes * 4u; }
-uint tempNodesBase(uint maxNodes) { return 8u + maxNodes * 8u; }
-uint tempValuesBase(uint maxNodes) { return 8u + maxNodes * 14u; }
+// [0]=nodeCount, [1]=valueCount, [2]=curQueueCount, [3]=nextQueueCount,
+// [4..6]=indirectEvalXYZ (byte offset 16), [7]=outNodeCount, [8]=outValueCount,
+// [12..15]=levelStart[0..3],
+// [16..27]=4 pre-baked VkDispatchIndirectCommand structs (levelCount[d], 1, 1) at byte offsets 64 + d*12
+uint queueABase(uint maxNodes) { return 32u; }
+uint queueBBase(uint maxNodes) { return 32u + maxNodes * 4u; }
+uint tempNodesBase(uint maxNodes) { return 32u + maxNodes * 8u; }
+uint nodeStatusBase(uint maxNodes) { return 32u + maxNodes * 14u; }
+uint outNodeMapBase(uint maxNodes) { return 32u + maxNodes * 15u; }
+uint compactNodesBase(uint maxNodes) { return 32u + maxNodes * 16u; }
+uint tempValuesBase(uint maxNodes) { return 32u + maxNodes * 22u; }
+uint compactValuesBase(uint maxNodes, uint maxValues) { return 32u + maxNodes * 22u + maxValues; }
+
+uint popcntPrefix64(uint lo, uint hi, uint bit) {
+    uint loMask = (bit < 32u) ? ((1u << bit) - 1u) : 0xFFFFFFFFu;
+    uint hiMask = (bit < 32u) ? 0u : ((1u << (bit - 32u)) - 1u);
+    return uint(bitCount(lo & loMask) + bitCount(hi & hiMask));
+}
 """;
 
     private static string BuildInitAndStepGlsl() => $$"""
@@ -213,26 +269,39 @@ layout(push_constant) uniform Push {
     vec4 originStep;
     uvec4 treeCfg;   // x=levels, y=childShift, z=minLeafShift, w=pingPong
     uvec4 maskLimits;// x=activeLo, y=activeHi, z=maxNodes, w=maxValues
-    uvec4 subMode;   // x=0 init root, x=1 advance level queue
+    uvec4 subMode;   // x=mode (0=init, 1=advanceEval), y=depthIdx
 } pc;
 {{ScratchAccessorsGlsl}}
 void main() {
+    uint maxNodes = pc.maskLimits.z;
     if (pc.subMode.x == 0u) {
         scratch.s[0] = 1u; // nodeCount = 1 (root is node 0)
         scratch.s[1] = 0u; // valueCount = 0
         scratch.s[2] = 1u; // curQueueCount = 1
         scratch.s[3] = 0u; // nextQueueCount = 0
-        scratch.s[4] = 1u; // indirect X = 1 workgroup for root
-        scratch.s[5] = 1u; // indirect Y = 1
-        scratch.s[6] = 1u; // indirect Z = 1
-        scratch.s[7] = 0u;
-        uint qa = queueABase(pc.maskLimits.z);
+        scratch.s[4] = 1u; // indirectEval X
+        scratch.s[5] = 1u;
+        scratch.s[6] = 1u;
+        scratch.s[7] = 1u; // outNodeCount starts at 1 (root maps to 0 if Live)
+        scratch.s[8] = 0u; // outValueCount
+        scratch.s[12] = 0u; scratch.s[13] = 0u; scratch.s[14] = 0u; scratch.s[15] = 0u;
+        // Pre-baked VkDispatchIndirectCommand structs for depths 0..3:
+        scratch.s[16] = 1u; scratch.s[17] = 1u; scratch.s[18] = 1u;
+        scratch.s[19] = 0u; scratch.s[20] = 1u; scratch.s[21] = 1u;
+        scratch.s[22] = 0u; scratch.s[23] = 1u; scratch.s[24] = 1u;
+        scratch.s[25] = 0u; scratch.s[26] = 1u; scratch.s[27] = 1u;
+        scratch.s[outNodeMapBase(maxNodes) + 0u] = 0u;
+        uint qa = queueABase(maxNodes);
         scratch.s[qa + 0u] = 0u;
         scratch.s[qa + 1u] = 0u;
         scratch.s[qa + 2u] = 0u;
         scratch.s[qa + 3u] = 0u;
     } else {
+        uint d = pc.subMode.y;
         uint nextCnt = scratch.s[3];
+        uint nextStart = scratch.s[12u + d] + scratch.s[16u + d * 3u];
+        scratch.s[12u + d + 1u] = nextStart;
+        scratch.s[16u + (d + 1u) * 3u] = nextCnt;
         scratch.s[2] = nextCnt;
         scratch.s[3] = 0u;
         scratch.s[4] = nextCnt; // 0 workgroups if completely pruned!
@@ -268,6 +337,9 @@ shared uint shSubLo;
 shared uint shSubHi;
 shared uint shLeafLo;
 shared uint shLeafHi;
+shared uint shMinMat;
+shared uint shMaxMat;
+shared uint shNodeStatus;
 shared uint shFirstChild;
 shared uint shFirstValue;
 shared uint shNextQueueBase;
@@ -280,6 +352,8 @@ void main() {
     if (b == 0u) {
         shSubLo = 0u; shSubHi = 0u;
         shLeafLo = 0u; shLeafHi = 0u;
+        shMinMat = 0xFFFFFFFFu;
+        shMaxMat = 0u;
     }
     barrier();
 
@@ -327,6 +401,8 @@ void main() {
                 doSub = true;
             }
         }
+        atomicMin(shMinMat, mat);
+        atomicMax(shMaxMat, mat);
     }
 
     if (doSub) {
@@ -343,38 +419,251 @@ void main() {
     uint leafLo = shLeafLo, leafHi = shLeafHi;
 
     if (b == 0u) {
-        uint subCnt = uint(bitCount(subLo) + bitCount(subHi));
-        uint leafCnt = uint(bitCount(leafLo) + bitCount(leafHi));
-        shFirstChild = subCnt > 0u ? atomicAdd(scratch.s[0], subCnt) : 0u;
-        shFirstValue = leafCnt > 0u ? atomicAdd(scratch.s[1], leafCnt) : 0u;
-        shNextQueueBase = subCnt > 0u ? atomicAdd(scratch.s[3], subCnt) : 0u;
+        uint status = 0u;
+        if ((subLo | subHi) == 0u) {
+            if (shMaxMat == 0u) {
+                status = 1u; // Empty: all active slots are air
+            } else if (shMinMat == shMaxMat) {
+                status = 2u | (shMinMat << 2u); // Uniform: all active slots share one non-zero material
+            }
+        }
+        shNodeStatus = status;
+        scratch.s[nodeStatusBase(maxNodes) + nodeIndex] = status;
 
-        uint tn = tempNodesBase(maxNodes) + nodeIndex * 6u;
-        scratch.s[tn + 0u] = subLo;
-        scratch.s[tn + 1u] = subHi;
-        scratch.s[tn + 2u] = leafLo;
-        scratch.s[tn + 3u] = leafHi;
-        scratch.s[tn + 4u] = shFirstChild;
-        scratch.s[tn + 5u] = shFirstValue;
+        if (status == 0u) {
+            uint subCnt = uint(bitCount(subLo) + bitCount(subHi));
+            uint leafCnt = uint(bitCount(leafLo) + bitCount(leafHi));
+            shFirstChild = subCnt > 0u ? atomicAdd(scratch.s[0], subCnt) : 0u;
+            shFirstValue = leafCnt > 0u ? atomicAdd(scratch.s[1], leafCnt) : 0u;
+            shNextQueueBase = subCnt > 0u ? atomicAdd(scratch.s[3], subCnt) : 0u;
+
+            uint tn = tempNodesBase(maxNodes) + nodeIndex * 6u;
+            scratch.s[tn + 0u] = subLo;
+            scratch.s[tn + 1u] = subHi;
+            scratch.s[tn + 2u] = leafLo;
+            scratch.s[tn + 3u] = leafHi;
+            scratch.s[tn + 4u] = shFirstChild;
+            scratch.s[tn + 5u] = shFirstValue;
+        }
     }
     barrier();
 
+    if (shNodeStatus != 0u) return;
+
     if (doLeaf) {
-        uint prefix = (b < 32u)
-            ? uint(bitCount(leafLo & ((1u << b) - 1u)))
-            : uint(bitCount(leafLo) + bitCount(leafHi & ((1u << (b - 32u)) - 1u)));
+        uint prefix = popcntPrefix64(leafLo, leafHi, b);
         scratch.s[tempValuesBase(maxNodes) + shFirstValue + prefix] = mat;
     }
 
     if (doSub) {
-        uint prefix = (b < 32u)
-            ? uint(bitCount(subLo & ((1u << b) - 1u)))
-            : uint(bitCount(subLo) + bitCount(subHi & ((1u << (b - 32u)) - 1u)));
+        uint prefix = popcntPrefix64(subLo, subHi, b);
         uint outQ = (pc.treeCfg.w == 0u ? queueBBase(maxNodes) : queueABase(maxNodes)) + (shNextQueueBase + prefix) * 4u;
         scratch.s[outQ + 0u] = shFirstChild + prefix;
         scratch.s[outQ + 1u] = vx;
         scratch.s[outQ + 2u] = vy;
         scratch.s[outQ + 3u] = vz;
+    }
+}
+""";
+
+    private static string BuildCollapseLevelGlsl() => $$"""
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer FrameBuffer { uint dummy[]; } frameBuf;
+layout(set = 0, binding = 1, std430) buffer ScratchBuffer { uint s[]; } scratch;
+layout(set = 0, binding = 2, std430) buffer OutputBuffer { uint outWords[]; } outputBuf;
+layout(push_constant) uniform Push {
+    vec4 originStep;
+    uvec4 treeCfg;    // x=levels
+    uvec4 maskLimits; // x=activeLo, y=activeHi, z=maxNodes, w=maxValues
+    uvec4 subMode;    // y=depthIdx
+} pc;
+{{ScratchAccessorsGlsl}}
+
+shared uint shAnyLiveSub;
+shared uint shMinMat;
+shared uint shMaxMat;
+
+void main() {
+    uint d = pc.subMode.y;
+    uint levelCnt = scratch.s[16u + d * 3u];
+    if (gl_WorkGroupID.x >= levelCnt) return;
+
+    uint maxNodes = pc.maskLimits.z;
+    uint nodeIdx = scratch.s[12u + d] + gl_WorkGroupID.x;
+    if (scratch.s[nodeStatusBase(maxNodes) + nodeIdx] != 0u) return;
+
+    uint tn = tempNodesBase(maxNodes) + nodeIdx * 6u;
+    uint oldSubLo = scratch.s[tn + 0u];
+    uint oldSubHi = scratch.s[tn + 1u];
+    if ((oldSubLo | oldSubHi) == 0u) return;
+
+    uint b = gl_LocalInvocationID.x;
+    if (b == 0u) {
+        shAnyLiveSub = 0u;
+        shMinMat = 0xFFFFFFFFu;
+        shMaxMat = 0u;
+    }
+    barrier();
+
+    bool slotActive = (b < 32u)
+        ? ((pc.maskLimits.x & (1u << b)) != 0u)
+        : ((pc.maskLimits.y & (1u << (b - 32u))) != 0u);
+
+    if (slotActive) {
+        uint bitMask = 1u << (b & 31u);
+        bool isSub = ((b < 32u ? oldSubLo : oldSubHi) & bitMask) != 0u;
+        uint mat = 0u;
+        if (isSub) {
+            uint oldFirstChild = scratch.s[tn + 4u];
+            uint childIdx = oldFirstChild + popcntPrefix64(oldSubLo, oldSubHi, b);
+            uint cst = scratch.s[nodeStatusBase(maxNodes) + childIdx];
+            if (cst == 0u) {
+                shAnyLiveSub = 1u;
+            } else if ((cst & 3u) == 2u) {
+                mat = cst >> 2u;
+            }
+        } else {
+            uint oldLeafLo = scratch.s[tn + 2u];
+            uint oldLeafHi = scratch.s[tn + 3u];
+            if (((b < 32u ? oldLeafLo : oldLeafHi) & bitMask) != 0u) {
+                uint oldFirstVal = scratch.s[tn + 5u];
+                mat = scratch.s[tempValuesBase(maxNodes) + oldFirstVal + popcntPrefix64(oldLeafLo, oldLeafHi, b)];
+            }
+        }
+        atomicMin(shMinMat, mat);
+        atomicMax(shMaxMat, mat);
+    }
+    barrier();
+
+    if (b == 0u && shAnyLiveSub == 0u) {
+        uint collapsed = 0u;
+        if (shMaxMat == 0u) {
+            collapsed = 1u;
+        } else if (shMinMat == shMaxMat) {
+            collapsed = 2u | (shMinMat << 2u);
+        }
+        if (collapsed != 0u) {
+            scratch.s[nodeStatusBase(maxNodes) + nodeIdx] = collapsed;
+            if (d == 0u) {
+                // Root collapsed completely: zero out compact indirect counts so compactLevel(1..3) skip immediately!
+                scratch.s[7] = 0u;
+                scratch.s[19] = 0u;
+                scratch.s[22] = 0u;
+                scratch.s[25] = 0u;
+            }
+        }
+    }
+}
+""";
+
+    private static string BuildCompactLevelGlsl() => $$"""
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer FrameBuffer { uint dummy[]; } frameBuf;
+layout(set = 0, binding = 1, std430) buffer ScratchBuffer { uint s[]; } scratch;
+layout(set = 0, binding = 2, std430) buffer OutputBuffer { uint outWords[]; } outputBuf;
+layout(push_constant) uniform Push {
+    vec4 originStep;
+    uvec4 treeCfg;    // x=levels
+    uvec4 maskLimits; // x=activeLo, y=activeHi, z=maxNodes, w=maxValues
+    uvec4 subMode;    // y=depthIdx
+} pc;
+{{ScratchAccessorsGlsl}}
+
+shared uint shNewSubLo;
+shared uint shNewSubHi;
+shared uint shNewLeafLo;
+shared uint shNewLeafHi;
+shared uint shNewFirstChild;
+shared uint shNewFirstVal;
+
+void main() {
+    uint d = pc.subMode.y;
+    uint levelCnt = scratch.s[16u + d * 3u];
+    if (gl_WorkGroupID.x >= levelCnt) return;
+
+    uint maxNodes = pc.maskLimits.z;
+    uint maxValues = pc.maskLimits.w;
+    uint nodeIdx = scratch.s[12u + d] + gl_WorkGroupID.x;
+    if (scratch.s[nodeStatusBase(maxNodes) + nodeIdx] != 0u) return;
+
+    uint b = gl_LocalInvocationID.x;
+    if (b == 0u) {
+        shNewSubLo = 0u; shNewSubHi = 0u;
+        shNewLeafLo = 0u; shNewLeafHi = 0u;
+    }
+    barrier();
+
+    uint tn = tempNodesBase(maxNodes) + nodeIdx * 6u;
+    uint oldSubLo = scratch.s[tn + 0u];
+    uint oldSubHi = scratch.s[tn + 1u];
+    uint oldLeafLo = scratch.s[tn + 2u];
+    uint oldLeafHi = scratch.s[tn + 3u];
+    uint oldFirstChild = scratch.s[tn + 4u];
+    uint oldFirstVal = scratch.s[tn + 5u];
+
+    uint bitMask = 1u << (b & 31u);
+    bool isOldSub = ((b < 32u ? oldSubLo : oldSubHi) & bitMask) != 0u;
+    bool isOldLeaf = ((b < 32u ? oldLeafLo : oldLeafHi) & bitMask) != 0u;
+
+    bool newSub = false;
+    bool newLeaf = false;
+    uint mat = 0u;
+    uint oldChildIdx = 0u;
+
+    if (isOldSub) {
+        oldChildIdx = oldFirstChild + popcntPrefix64(oldSubLo, oldSubHi, b);
+        uint cst = scratch.s[nodeStatusBase(maxNodes) + oldChildIdx];
+        if (cst == 0u) {
+            newSub = true;
+        } else if ((cst & 3u) == 2u) {
+            newLeaf = true;
+            mat = cst >> 2u;
+        }
+    } else if (isOldLeaf) {
+        newLeaf = true;
+        mat = scratch.s[tempValuesBase(maxNodes) + oldFirstVal + popcntPrefix64(oldLeafLo, oldLeafHi, b)];
+    }
+
+    if (newSub) {
+        if (b < 32u) atomicOr(shNewSubLo, bitMask);
+        else atomicOr(shNewSubHi, bitMask);
+    }
+    if (newLeaf) {
+        if (b < 32u) atomicOr(shNewLeafLo, bitMask);
+        else atomicOr(shNewLeafHi, bitMask);
+    }
+    barrier();
+
+    uint nSubLo = shNewSubLo, nSubHi = shNewSubHi;
+    uint nLeafLo = shNewLeafLo, nLeafHi = shNewLeafHi;
+
+    if (b == 0u) {
+        uint subCnt = uint(bitCount(nSubLo) + bitCount(nSubHi));
+        uint leafCnt = uint(bitCount(nLeafLo) + bitCount(nLeafHi));
+        shNewFirstChild = subCnt > 0u ? atomicAdd(scratch.s[7], subCnt) : 0u;
+        shNewFirstVal = leafCnt > 0u ? atomicAdd(scratch.s[8], leafCnt) : 0u;
+
+        uint outIdx = scratch.s[outNodeMapBase(maxNodes) + nodeIdx];
+        uint cn = compactNodesBase(maxNodes) + outIdx * 6u;
+        scratch.s[cn + 0u] = nSubLo;
+        scratch.s[cn + 1u] = nSubHi;
+        scratch.s[cn + 2u] = nLeafLo;
+        scratch.s[cn + 3u] = nLeafHi;
+        scratch.s[cn + 4u] = shNewFirstChild;
+        scratch.s[cn + 5u] = shNewFirstVal;
+    }
+    barrier();
+
+    if (newLeaf) {
+        uint lPref = popcntPrefix64(nLeafLo, nLeafHi, b);
+        scratch.s[compactValuesBase(maxNodes, maxValues) + shNewFirstVal + lPref] = mat;
+    }
+
+    if (newSub) {
+        uint sPref = popcntPrefix64(nSubLo, nSubHi, b);
+        scratch.s[outNodeMapBase(maxNodes) + oldChildIdx] = shNewFirstChild + sPref;
     }
 }
 """;
@@ -402,44 +691,34 @@ void main() {
     uint tid = gl_GlobalInvocationID.x;
     uint stride = gl_NumWorkGroups.x * 256u;
     uint maxNodes = pc.maskLimits.z;
-    uint nodeCount = scratch.s[0];
-    uint valueCount = scratch.s[1];
-    uint tnBase = tempNodesBase(maxNodes);
-    uint tvBase = tempValuesBase(maxNodes);
+    uint maxValues = pc.maskLimits.w;
+    uint rootSt = scratch.s[nodeStatusBase(maxNodes) + 0u];
 
-    // Detect full-volume collapse when only root node exists:
-    if (nodeCount == 1u) {
-        uint sLo = scratch.s[tnBase + 0u], sHi = scratch.s[tnBase + 1u];
-        uint lLo = scratch.s[tnBase + 2u], lHi = scratch.s[tnBase + 3u];
-        if (sLo == 0u && sHi == 0u && lLo == 0u && lHi == 0u) {
-            if (tid == 0u) {
-                outputBuf.outWords[0] = makeWord0(pc.treeCfg.x, 0u); // Tree64StorageKind.Empty
-                outputBuf.outWords[1] = 0u;
-                outputBuf.outWords[2] = 0u;
-                outputBuf.outWords[3] = 16u;
-            }
-            return;
+    if (rootSt == 1u) {
+        if (tid == 0u) {
+            outputBuf.outWords[0] = makeWord0(pc.treeCfg.x, 0u); // Tree64StorageKind.Empty
+            outputBuf.outWords[1] = 0u;
+            outputBuf.outWords[2] = 0u;
+            outputBuf.outWords[3] = 16u;
         }
-        if (sLo == 0u && sHi == 0u && lLo == pc.maskLimits.x && lHi == pc.maskLimits.y && valueCount > 0u) {
-            uint v0 = scratch.s[tvBase];
-            bool allSame = true;
-            for (uint i = 1u; i < valueCount; ++i) {
-                if (scratch.s[tvBase + i] != v0) { allSame = false; break; }
-            }
-            if (allSame) {
-                if (tid == 0u) {
-                    outputBuf.outWords[0] = makeWord0(pc.treeCfg.x, 1u); // Tree64StorageKind.Uniform
-                    outputBuf.outWords[1] = 0u;
-                    outputBuf.outWords[2] = 1u;
-                    outputBuf.outWords[3] = 16u;
-                    outputBuf.outWords[4] = v0 & 0xFFFFu;
-                }
-                return;
-            }
+        return;
+    }
+    if ((rootSt & 3u) == 2u) {
+        if (tid == 0u) {
+            outputBuf.outWords[0] = makeWord0(pc.treeCfg.x, 1u); // Tree64StorageKind.Uniform
+            outputBuf.outWords[1] = 0u;
+            outputBuf.outWords[2] = 1u;
+            outputBuf.outWords[3] = 16u;
+            outputBuf.outWords[4] = (rootSt >> 2u) & 0xFFFFu;
         }
+        return;
     }
 
-    uint valuesByteOffset = 16u + nodeCount * 24u; // Always 4-byte aligned (alignment of ushort <= 4)
+    uint nodeCount = scratch.s[7];
+    uint valueCount = scratch.s[8];
+    uint cnBase = compactNodesBase(maxNodes);
+    uint cvBase = compactValuesBase(maxNodes, maxValues);
+    uint valuesByteOffset = 16u + nodeCount * 24u;
     uint valuesWordOffset = valuesByteOffset >> 2u;
 
     if (tid == 0u) {
@@ -451,13 +730,13 @@ void main() {
 
     uint nodeWords = nodeCount * 6u;
     for (uint i = tid; i < nodeWords; i += stride) {
-        outputBuf.outWords[4u + i] = scratch.s[tnBase + i];
+        outputBuf.outWords[4u + i] = scratch.s[cnBase + i];
     }
 
     uint packedValueWords = (valueCount + 1u) >> 1u;
     for (uint i = tid; i < packedValueWords; i += stride) {
-        uint lo = scratch.s[tvBase + i * 2u] & 0xFFFFu;
-        uint hi = (i * 2u + 1u < valueCount) ? (scratch.s[tvBase + i * 2u + 1u] & 0xFFFFu) : 0u;
+        uint lo = scratch.s[cvBase + i * 2u] & 0xFFFFu;
+        uint hi = (i * 2u + 1u < valueCount) ? (scratch.s[cvBase + i * 2u + 1u] & 0xFFFFu) : 0u;
         outputBuf.outWords[valuesWordOffset + i] = lo | (hi << 16u);
     }
 }
@@ -500,6 +779,172 @@ void main() {
         return new Binding(this, set, frameBuffer, frameOffset, scratchBuffer, scratchOffset, scratchBytes, outputBytes);
     }
 
+    private static PrebakedOctaveSlot[] BuildPrebakedOctaveSlots(
+        CompiledGraph2 graph,
+        (int NodeId, int FirstFrameSlot, int FrameCount)[] frameMap,
+        int totalFrameSlots)
+    {
+        var slots = new PrebakedOctaveSlot[totalFrameSlots];
+        var nodes = graph.Nodes;
+        foreach (var (nodeId, firstSlot, cnt) in frameMap)
+        {
+            if (cnt == 0) continue;
+            var node = nodes[nodeId];
+            var spec = node.Noise!.Value;
+            bool rot = spec.OctaveRotation == OctaveRotationMode.RotateOctaves && spec.FractalType != FractalType2.None;
+            float amp = spec.FractalBounding;
+            double freq = spec.Frequency;
+
+            int axX = nodes[node.A].Op == GraphOp2.Input && nodes[node.A].InputIndex < 3 ? nodes[node.A].InputIndex : -1;
+            int axY = nodes[node.B].Op == GraphOp2.Input && nodes[node.B].InputIndex < 3 ? nodes[node.B].InputIndex : -1;
+            int axZ = node.Op == GraphOp2.Noise3D && nodes[node.C].Op == GraphOp2.Input && nodes[node.C].InputIndex < 3 ? nodes[node.C].InputIndex : -1;
+
+            for (int o = 0; o < cnt; o++)
+            {
+                float oa = (o == cnt - 1) ? amp * spec.LastOctaveFade : amp;
+                uint seed = unchecked((uint)(spec.Seed + o * 1013));
+                bool isRot = (rot && o > 0) || spec.NoiseType == NoiseType2.Simplex;
+                uint flags = (isRot ? 1u : 0u) | (o >= 2 ? 2u : 0u) | (o > 0 ? 4u : 0u);
+
+                if (node.Op == GraphOp2.Noise2D)
+                {
+                    OctaveFrame2D.ComputeMatrix(o, freq, rot, spec.NoiseType,
+                        out double m00, out double m01, out double m10, out double m11);
+                    double x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
+                    AddAxis(axX, m00, ref x0, ref y0, ref z0); AddAxis(axY, m01, ref x0, ref y0, ref z0);
+                    AddAxis(axX, m10, ref x1, ref y1, ref z1); AddAxis(axY, m11, ref x1, ref y1, ref z1);
+                    var tpl = new GpuOctaveFrameStd430
+                    {
+                        Seed = seed, Amplitude = oa, Frequency = (float)freq,
+                        M00 = (float)m00, M01 = (float)m01, M02 = 0f,
+                        M10 = (float)m10, M11 = (float)m11, M12 = 0f,
+                        M20 = 0f, M21 = 0f, M22 = 1f,
+                        Flags = flags
+                    };
+                    slots[firstSlot + o] = new PrebakedOctaveSlot(in tpl, x0, y0, z0, x1, y1, z1, 0, 0, 0, is3D: false);
+                }
+                else
+                {
+                    OctaveFrame3D.ComputeMatrix(o, freq, rot, spec.NoiseType,
+                        out double m00, out double m01, out double m02,
+                        out double m10, out double m11, out double m12,
+                        out double m20, out double m21, out double m22);
+                    double x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0, x2 = 0, y2 = 0, z2 = 0;
+                    AddAxis(axX, m00, ref x0, ref y0, ref z0); AddAxis(axY, m01, ref x0, ref y0, ref z0); AddAxis(axZ, m02, ref x0, ref y0, ref z0);
+                    AddAxis(axX, m10, ref x1, ref y1, ref z1); AddAxis(axY, m11, ref x1, ref y1, ref z1); AddAxis(axZ, m12, ref x1, ref y1, ref z1);
+                    AddAxis(axX, m20, ref x2, ref y2, ref z2); AddAxis(axY, m21, ref x2, ref y2, ref z2); AddAxis(axZ, m22, ref x2, ref y2, ref z2);
+                    var tpl = new GpuOctaveFrameStd430
+                    {
+                        Seed = seed, Amplitude = oa, Frequency = (float)freq,
+                        M00 = (float)m00, M01 = (float)m01, M02 = (float)m02,
+                        M10 = (float)m10, M11 = (float)m11, M12 = (float)m12,
+                        M20 = (float)m20, M21 = (float)m21, M22 = (float)m22,
+                        Flags = flags
+                    };
+                    slots[firstSlot + o] = new PrebakedOctaveSlot(in tpl, x0, y0, z0, x1, y1, z1, x2, y2, z2, is3D: true);
+                }
+                freq *= spec.Lacunarity;
+                amp *= spec.Gain;
+            }
+        }
+        return slots;
+    }
+
+    private static void AddAxis(int axis, double coeff, ref double x, ref double y, ref double z)
+    {
+        if (axis == 0) x += coeff;
+        else if (axis == 1) y += coeff;
+        else if (axis == 2) z += coeff;
+    }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowFrameSpanTooSmall() =>
+        throw new ArgumentException("Destination frame span is too small.", "dst");
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowScratchTooSmall(ulong needScratch, int levels) =>
+        throw new ArgumentException($"Scratch buffer needs {needScratch} bytes for levels={levels}.", "binding");
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowOutputTooSmall(ulong needOut, int levels) =>
+        throw new ArgumentException($"Output buffer needs {needOut} bytes for levels={levels}.", "binding");
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowArgOutOfRange(string paramName) =>
+        throw new ArgumentOutOfRangeException(paramName);
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void FillGpuFrames(Span<GpuOctaveFrameStd430> dst, double originX, double originY, double originZ)
+    {
+        PrebakedOctaveSlot[] slots = _octaveSlots;
+        int len = slots.Length;
+        if (dst.Length < len)
+            ThrowFrameSpanTooSmall();
+
+        ref PrebakedOctaveSlot rSlot = ref MemoryMarshal.GetArrayDataReference(slots);
+        ref GpuOctaveFrameStd430 rDst = ref MemoryMarshal.GetReference(dst);
+        for (nuint i = 0, n = (nuint)len; i < n; i++)
+        {
+            ref readonly PrebakedOctaveSlot s = ref Unsafe.Add(ref rSlot, i);
+            ref GpuOctaveFrameStd430 f = ref Unsafe.Add(ref rDst, i);
+            f = s.Template;
+            double ux0 = s.X0 * originX + s.Y0 * originY + s.Z0 * originZ;
+            double uy0 = s.X1 * originX + s.Y1 * originY + s.Z1 * originZ;
+            double cx0 = Math.Floor(ux0);
+            double cy0 = Math.Floor(uy0);
+            f.BasePx = unchecked((uint)((long)cx0 * FastKernels2.PrimeX));
+            f.BasePy = unchecked((uint)((long)cy0 * FastKernels2.PrimeY));
+            f.FracX = (float)(ux0 - cx0);
+            f.FracY = (float)(uy0 - cy0);
+            if (s.Is3D)
+            {
+                double uz0 = s.X2 * originX + s.Y2 * originY + s.Z2 * originZ;
+                double cz0 = Math.Floor(uz0);
+                f.BasePz = unchecked((uint)((long)cz0 * FastKernels2.PrimeZ));
+                f.FracZ = (float)(uz0 - cz0);
+            }
+        }
+    }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void UploadFramesInline(CommandBuffer cmd, Binding binding, int frameSlots, double originX, double originY, double originZ)
+    {
+        Unsafe.SkipInit(out FrameInline32 inlineBuf);
+        Span<GpuOctaveFrameStd430> used = ((Span<GpuOctaveFrameStd430>)inlineBuf)[..frameSlots];
+        FillGpuFrames(used, originX, originY, originZ);
+        fixed (GpuOctaveFrameStd430* pFrames = used)
+        {
+            _vk.CmdUpdateBuffer(cmd, binding.FrameBuffer, binding.FrameOffset,
+                (ulong)(frameSlots * sizeof(GpuOctaveFrameStd430)), pFrames);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void UploadFramesPooled(CommandBuffer cmd, Binding binding, int frameSlots, double originX, double originY, double originZ)
+    {
+        GpuOctaveFrameStd430[] rented = ArrayPool<GpuOctaveFrameStd430>.Shared.Rent(frameSlots);
+        try
+        {
+            Span<GpuOctaveFrameStd430> used = rented.AsSpan(0, frameSlots);
+            FillGpuFrames(used, originX, originY, originZ);
+            fixed (GpuOctaveFrameStd430* pFrames = used)
+            {
+                _vk.CmdUpdateBuffer(cmd, binding.FrameBuffer, binding.FrameOffset,
+                    (ulong)(frameSlots * sizeof(GpuOctaveFrameStd430)), pFrames);
+            }
+        }
+        finally
+        {
+            ArrayPool<GpuOctaveFrameStd430>.Shared.Return(rented);
+        }
+    }
+
     /// <summary>
     /// Records the complete top-down indirect GPU <c>Tree64&lt;ushort&gt;</c> generation sequence onto <paramref name="cmd"/>.
     /// After execution, the valid encoded byte length of the <c>Tree64&lt;ushort&gt;</c> packet in <c>outputBuffer</c> is
@@ -521,40 +966,20 @@ void main() {
         ulong needScratch = RequiredScratchBytes(levels, out uint maxNodes, out uint maxValues);
         ulong needOut = RequiredOutputBytes(levels);
         if (binding.ScratchCapacity < needScratch)
-            throw new ArgumentException($"Scratch buffer needs {needScratch} bytes for levels={levels}.", nameof(binding));
+            ThrowScratchTooSmall(needScratch, levels);
         if (binding.OutputCapacity < needOut)
-            throw new ArgumentException($"Output buffer needs {needOut} bytes for levels={levels}.", nameof(binding));
-        if (minLeafLevel < 0 || minLeafLevel > levels)
-            throw new ArgumentOutOfRangeException(nameof(minLeafLevel));
+            ThrowOutputTooSmall(needOut, levels);
+        if ((uint)minLeafLevel > (uint)levels)
+            ThrowArgOutOfRange(nameof(minLeafLevel));
         if (!float.IsFinite(step) || step <= 0f)
-            throw new ArgumentOutOfRangeException(nameof(step));
+            ThrowArgOutOfRange(nameof(step));
 
-        // 1. Upload chunk-relative planetary octave frames inline:
-        var ctx = _graph.CreateChunkContext(originX, originY, originZ);
-        var gpuFrames = new GpuOctaveFrameStd430[_totalFrameSlots];
-        foreach (var (nodeId, firstSlot, cnt) in _frameMap)
-        {
-            if (cnt == 0) continue;
-            var node = _graph.Nodes[nodeId];
-            if (node.Op == GraphOp2.Noise2D)
-            {
-                var arr = ctx.Frames2D[nodeId]!;
-                for (int o = 0; o < cnt; o++)
-                    gpuFrames[firstSlot + o] = GpuOctaveFrameStd430.From2D(in arr[o], o > 0);
-            }
-            else
-            {
-                var arr = ctx.Frames3D[nodeId]!;
-                for (int o = 0; o < cnt; o++)
-                    gpuFrames[firstSlot + o] = GpuOctaveFrameStd430.From3D(in arr[o], o > 0);
-            }
-        }
-
-        fixed (GpuOctaveFrameStd430* pFrames = gpuFrames)
-        {
-            _vk.CmdUpdateBuffer(cmd, binding.FrameBuffer, binding.FrameOffset,
-                (ulong)(gpuFrames.Length * sizeof(GpuOctaveFrameStd430)), pFrames);
-        }
+        // 1. Upload chunk-relative planetary octave frames inline with ZERO heap allocations:
+        int frameSlots = _totalFrameSlots;
+        if (frameSlots <= 32)
+            UploadFramesInline(cmd, binding, frameSlots, originX, originY, originZ);
+        else
+            UploadFramesPooled(cmd, binding, frameSlots, originX, originY, originZ);
 
         Barrier(cmd, PipelineStageFlags.TransferBit, AccessFlags.TransferWriteBit,
             PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
@@ -587,9 +1012,10 @@ void main() {
         _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
         _vk.CmdDispatch(cmd, 1, 1, 1);
 
-        // 3. Top-down indirect level loop:
+        // 3. Top-down indirect level evaluation:
         uint pingPong = 0u;
-        for (int s = rootShift; s >= 0; s -= 2)
+        int maxDepth = 0;
+        for (int d = 0, s = rootShift; s >= 0; d++, s -= 2)
         {
             Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
                 PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.DrawIndirectBit,
@@ -600,12 +1026,16 @@ void main() {
             pc.PingPong = pingPong;
             pc.ActiveMaskLo = (uint)activeMask;
             pc.ActiveMaskHi = (uint)(activeMask >> 32);
+            pc.DepthIdx = (uint)d;
 
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _evalLevelPipeline);
             _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
-            // IndirectDispatchArgs sits at word 4 = byte offset 16 inside ScratchBuffer:
-            _vk.CmdDispatchIndirect(cmd, binding.ScratchBuffer, binding.ScratchOffset + 16ul);
+            if (d == 0)
+                _vk.CmdDispatch(cmd, 1, 1, 1);
+            else
+                _vk.CmdDispatchIndirect(cmd, binding.ScratchBuffer, binding.ScratchOffset + 16ul);
 
+            maxDepth = d;
             pingPong ^= 1u;
             if (s <= minLeafLevel || s == 0)
                 break;
@@ -613,13 +1043,49 @@ void main() {
             Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
                 PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
 
-            pc.SubMode = 1u;
+            pc.SubMode = 1u; // advanceEval
+            pc.DepthIdx = (uint)d;
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _initAndStepPipeline);
             _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
             _vk.CmdDispatch(cmd, 1, 1, 1);
         }
 
-        // 4. Finalize exact Tree64<ushort> packet in OutputBuffer:
+        // 4. Bottom-up empty & uniform collapse (deepestParent .. 0) using pre-baked indirect structs (0 prep dispatches!):
+        for (int d = maxDepth - 1; d >= 0; d--)
+        {
+            Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
+                PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.DrawIndirectBit,
+                AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.IndirectCommandReadBit);
+
+            ulong activeMask = (d == 0) ? rootMask : ulong.MaxValue;
+            pc.ActiveMaskLo = (uint)activeMask;
+            pc.ActiveMaskHi = (uint)(activeMask >> 32);
+            pc.DepthIdx = (uint)d;
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _collapseLevelPipeline);
+            _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
+            if (d == 0)
+                _vk.CmdDispatch(cmd, 1, 1, 1);
+            else
+                _vk.CmdDispatchIndirect(cmd, binding.ScratchBuffer, binding.ScratchOffset + 64ul + (ulong)d * 12ul);
+        }
+
+        // 5. Top-down live node & value compaction (0 .. maxDepth) using pre-baked indirect structs (0 prep dispatches!):
+        for (int d = 0; d <= maxDepth; d++)
+        {
+            Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
+                PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.DrawIndirectBit,
+                AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.IndirectCommandReadBit);
+
+            pc.DepthIdx = (uint)d;
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _compactLevelPipeline);
+            _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
+            if (d == 0)
+                _vk.CmdDispatch(cmd, 1, 1, 1);
+            else
+                _vk.CmdDispatchIndirect(cmd, binding.ScratchBuffer, binding.ScratchOffset + 64ul + (ulong)d * 12ul);
+        }
+
+        // 6. Finalize exact compacted Tree64<ushort> packet in OutputBuffer:
         Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
             PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
 
@@ -628,6 +1094,214 @@ void main() {
         _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _finalizePipeline);
         _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
         _vk.CmdDispatch(cmd, 64, 1, 1);
+
+        Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
+            PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.FragmentShaderBit | PipelineStageFlags.TransferBit,
+            AccessFlags.ShaderReadBit | AccessFlags.TransferReadBit);
+    }
+
+    /// <summary>
+    /// Records a wave-batched multi-chunk GPU <c>Tree64&lt;ushort&gt;</c> generation sequence across all chunks in
+    /// <paramref name="requests"/>, interleaving all chunks per tree level so the entire wave shares a single
+    /// pipeline bind and single GPU barrier per depth and saturates all GPU compute units concurrently.
+    /// </summary>
+    public void RecordBatch(
+        CommandBuffer cmd,
+        ReadOnlySpan<Binding> bindings,
+        ReadOnlySpan<Tree64ChunkRequest> requests,
+        int levels)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (bindings.Length != requests.Length)
+            throw new ArgumentException("Bindings and requests spans must have equal length.", nameof(requests));
+        int count = requests.Length;
+        if (count == 0) return;
+        if (count == 1)
+        {
+            var r = requests[0];
+            Record(cmd, bindings[0], levels, r.OriginX, r.OriginY, r.OriginZ, r.Step, r.MinLeafLevel);
+            return;
+        }
+
+        ulong needScratch = RequiredScratchBytes(levels, out uint maxNodes, out uint maxValues);
+        ulong needOut = RequiredOutputBytes(levels);
+        int deepestMinLeaf = levels;
+        for (int c = 0; c < count; c++)
+        {
+            var b = bindings[c];
+            ArgumentNullException.ThrowIfNull(b);
+            if (b.ScratchCapacity < needScratch)
+                ThrowScratchTooSmall(needScratch, levels);
+            if (b.OutputCapacity < needOut)
+                ThrowOutputTooSmall(needOut, levels);
+            var r = requests[c];
+            if ((uint)r.MinLeafLevel > (uint)levels)
+                ThrowArgOutOfRange(nameof(requests));
+            if (!float.IsFinite(r.Step) || r.Step <= 0f)
+                ThrowArgOutOfRange(nameof(requests));
+            if (r.MinLeafLevel < deepestMinLeaf)
+                deepestMinLeaf = r.MinLeafLevel;
+        }
+
+        // 1. Upload all chunk octave frames before a single shared Transfer -> Compute barrier:
+        int frameSlots = _totalFrameSlots;
+        for (int c = 0; c < count; c++)
+        {
+            var r = requests[c];
+            if (frameSlots <= 32)
+                UploadFramesInline(cmd, bindings[c], frameSlots, r.OriginX, r.OriginY, r.OriginZ);
+            else
+                UploadFramesPooled(cmd, bindings[c], frameSlots, r.OriginX, r.OriginY, r.OriginZ);
+        }
+
+        Barrier(cmd, PipelineStageFlags.TransferBit, AccessFlags.TransferWriteBit,
+            PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+
+        int rootShift = (levels - 1) & ~1;
+        ulong rootMask = (levels & 1) != 0 ? 0x0000_0000_0033_0033UL : ulong.MaxValue;
+        var pc = new TreePush
+        {
+            Levels = (uint)levels,
+            ChildShift = (uint)rootShift,
+            PingPong = 0u,
+            ActiveMaskLo = (uint)rootMask,
+            ActiveMaskHi = (uint)(rootMask >> 32),
+            MaxNodes = maxNodes,
+            MaxValues = maxValues,
+            SubMode = 0u
+        };
+
+        // 2. Initialize all chunk root queues & counters in one wave:
+        _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _initAndStepPipeline);
+        for (int c = 0; c < count; c++)
+        {
+            var set = bindings[c].Set;
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _layout, 0, 1, in set, 0, null);
+            _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
+            _vk.CmdDispatch(cmd, 1, 1, 1);
+        }
+
+        // 3. Top-down indirect level evaluation across the entire batch (1 barrier & 1 pipeline bind per depth!):
+        uint pingPong = 0u;
+        int maxDepth = 0;
+        for (int d = 0, s = rootShift; s >= 0; d++, s -= 2)
+        {
+            Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
+                PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.DrawIndirectBit,
+                AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.IndirectCommandReadBit);
+
+            ulong activeMask = (s == rootShift) ? rootMask : ulong.MaxValue;
+            pc.ChildShift = (uint)s;
+            pc.PingPong = pingPong;
+            pc.ActiveMaskLo = (uint)activeMask;
+            pc.ActiveMaskHi = (uint)(activeMask >> 32);
+            pc.DepthIdx = (uint)d;
+
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _evalLevelPipeline);
+            for (int c = 0; c < count; c++)
+            {
+                var b = bindings[c];
+                var r = requests[c];
+                pc.OriginXf = (float)r.OriginX;
+                pc.OriginYf = (float)r.OriginY;
+                pc.OriginZf = (float)r.OriginZ;
+                pc.Step = r.Step;
+                pc.MinLeafShift = (uint)r.MinLeafLevel;
+                var set = b.Set;
+                _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _layout, 0, 1, in set, 0, null);
+                _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
+                if (d == 0)
+                    _vk.CmdDispatch(cmd, 1, 1, 1);
+                else
+                    _vk.CmdDispatchIndirect(cmd, b.ScratchBuffer, b.ScratchOffset + 16ul);
+            }
+
+            maxDepth = d;
+            pingPong ^= 1u;
+            if (s <= deepestMinLeaf || s == 0)
+                break;
+
+            Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
+                PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+
+            pc.SubMode = 1u; // advanceEval
+            pc.DepthIdx = (uint)d;
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _initAndStepPipeline);
+            for (int c = 0; c < count; c++)
+            {
+                var set = bindings[c].Set;
+                _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _layout, 0, 1, in set, 0, null);
+                _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
+                _vk.CmdDispatch(cmd, 1, 1, 1);
+            }
+        }
+
+        // 4. Bottom-up empty & uniform collapse across the entire batch:
+        for (int d = maxDepth - 1; d >= 0; d--)
+        {
+            Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
+                PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.DrawIndirectBit,
+                AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.IndirectCommandReadBit);
+
+            ulong activeMask = (d == 0) ? rootMask : ulong.MaxValue;
+            pc.ActiveMaskLo = (uint)activeMask;
+            pc.ActiveMaskHi = (uint)(activeMask >> 32);
+            pc.DepthIdx = (uint)d;
+            ulong indOff = 64ul + (ulong)d * 12ul;
+
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _collapseLevelPipeline);
+            for (int c = 0; c < count; c++)
+            {
+                var b = bindings[c];
+                var set = b.Set;
+                _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _layout, 0, 1, in set, 0, null);
+                _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
+                if (d == 0)
+                    _vk.CmdDispatch(cmd, 1, 1, 1);
+                else
+                    _vk.CmdDispatchIndirect(cmd, b.ScratchBuffer, b.ScratchOffset + indOff);
+            }
+        }
+
+        // 5. Top-down live node & value compaction across the entire batch:
+        for (int d = 0; d <= maxDepth; d++)
+        {
+            Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
+                PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.DrawIndirectBit,
+                AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.IndirectCommandReadBit);
+
+            pc.DepthIdx = (uint)d;
+            ulong indOff = 64ul + (ulong)d * 12ul;
+
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _compactLevelPipeline);
+            for (int c = 0; c < count; c++)
+            {
+                var b = bindings[c];
+                var set = b.Set;
+                _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _layout, 0, 1, in set, 0, null);
+                _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
+                if (d == 0)
+                    _vk.CmdDispatch(cmd, 1, 1, 1);
+                else
+                    _vk.CmdDispatchIndirect(cmd, b.ScratchBuffer, b.ScratchOffset + indOff);
+            }
+        }
+
+        // 6. Finalize all compacted Tree64<ushort> packets in one wave:
+        Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
+            PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+
+        pc.ActiveMaskLo = (uint)rootMask;
+        pc.ActiveMaskHi = (uint)(rootMask >> 32);
+        uint finalizeGroups = (count >= 8 && levels <= 6) ? 16u : 64u;
+        _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _finalizePipeline);
+        for (int c = 0; c < count; c++)
+        {
+            var set = bindings[c].Set;
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _layout, 0, 1, in set, 0, null);
+            _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
+            _vk.CmdDispatch(cmd, finalizeGroups, 1, 1);
+        }
 
         Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
             PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.FragmentShaderBit | PipelineStageFlags.TransferBit,
@@ -673,6 +1347,8 @@ void main() {
         _disposed = true;
         if (_initAndStepPipeline.Handle != 0) _vk.DestroyPipeline(_device, _initAndStepPipeline, null);
         if (_evalLevelPipeline.Handle != 0) _vk.DestroyPipeline(_device, _evalLevelPipeline, null);
+        if (_collapseLevelPipeline.Handle != 0) _vk.DestroyPipeline(_device, _collapseLevelPipeline, null);
+        if (_compactLevelPipeline.Handle != 0) _vk.DestroyPipeline(_device, _compactLevelPipeline, null);
         if (_finalizePipeline.Handle != 0) _vk.DestroyPipeline(_device, _finalizePipeline, null);
         if (_layout.Handle != 0) _vk.DestroyPipelineLayout(_device, _layout, null);
         if (_pool.Handle != 0) _vk.DestroyDescriptorPool(_device, _pool, null);

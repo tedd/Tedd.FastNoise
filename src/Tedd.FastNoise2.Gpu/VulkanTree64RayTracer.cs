@@ -190,8 +190,9 @@ uint readU16(uint valuesWordOffset, uint index) {
 }
 
 uint popcntPrefix64(uint lo, uint hi, uint bit) {
-    if (bit < 32u) return uint(bitCount(lo & ((1u << bit) - 1u)));
-    return uint(bitCount(lo) + bitCount(hi & ((1u << (bit - 32u)) - 1u)));
+    uint loMask = (bit < 32u) ? ((1u << bit) - 1u) : 0xFFFFFFFFu;
+    uint hiMask = (bit < 32u) ? 0u : ((1u << (bit - 32u)) - 1u);
+    return uint(bitCount(lo & loMask) + bitCount(hi & hiMask));
 }
 
 int reconcileCell(int lower, int size, float origin, float dir, float invDir, float t) {
@@ -276,6 +277,165 @@ void main() {
         move.x ? 1.0 / rq.dir.x : 0.0,
         move.y ? 1.0 / rq.dir.y : 0.0,
         move.z ? 1.0 / rq.dir.z : 0.0);
+
+    // Zero-local-memory 3-level nested register-resident DDA fast path for levels == 6 (64^3):
+    if (levels == 6) {
+        uint rCLo = treeBuf.words[4u], rCHi = treeBuf.words[5u];
+        uint rLLo = treeBuf.words[6u], rLHi = treeBuf.words[7u];
+        if ((rCLo | rCHi | rLLo | rLHi) == 0u) { hitBuf.hits[rIdx] = miss; return; }
+        uint rFirstChild = treeBuf.words[8u], rFirstVal = treeBuf.words[9u];
+
+        vec3 absInv = vec3(move.x ? abs(inv.x) : 1e30, move.y ? abs(inv.y) : 1e30, move.z ? abs(inv.z) : 1e30);
+        ivec3 stepDir = ivec3(rq.dir.x > 0.0 ? 1 : -1, rq.dir.y > 0.0 ? 1 : -1, rq.dir.z > 0.0 ? 1 : -1);
+        ivec3 posStep = ivec3(rq.dir.x > 0.0 ? 1 : 0, rq.dir.y > 0.0 ? 1 : 0, rq.dir.z > 0.0 ? 1 : 0);
+        ivec3 maxEdge = ivec3(posStep.x != 0 ? 3 : 0, posStep.y != 0 ? 3 : 0, posStep.z != 0 ? 3 : 0);
+        ivec3 minEdge = ivec3(3) - maxEdge;
+
+        float t0 = t;
+        ivec3 n0 = norm;
+        vec3 p0 = rq.origin + rq.dir * t0;
+        ivec3 lc0 = clamp(ivec3(floor(p0 * 0.0625)), ivec3(0), ivec3(3));
+        vec3 tDelta0 = absInv * 16.0;
+        vec3 tMax0 = vec3(
+            move.x ? (float((lc0.x + posStep.x) << 4) - rq.origin.x) * inv.x : 1e30,
+            move.y ? (float((lc0.y + posStep.y) << 4) - rq.origin.y) * inv.y : 1e30,
+            move.z ? (float((lc0.z + posStep.z) << 4) - rq.origin.z) * inv.z : 1e30);
+        if (move.x) {
+            if (tMax0.x <= t0 && lc0.x != maxEdge.x) { lc0.x += stepDir.x; tMax0.x += tDelta0.x; }
+            else if ((tMax0.x - tDelta0.x) > t0 && lc0.x != minEdge.x) { lc0.x -= stepDir.x; tMax0.x -= tDelta0.x; }
+        }
+        if (move.y) {
+            if (tMax0.y <= t0 && lc0.y != maxEdge.y) { lc0.y += stepDir.y; tMax0.y += tDelta0.y; }
+            else if ((tMax0.y - tDelta0.y) > t0 && lc0.y != minEdge.y) { lc0.y -= stepDir.y; tMax0.y -= tDelta0.y; }
+        }
+        if (move.z) {
+            if (tMax0.z <= t0 && lc0.z != maxEdge.z) { lc0.z += stepDir.z; tMax0.z += tDelta0.z; }
+            else if ((tMax0.z - tDelta0.z) > t0 && lc0.z != minEdge.z) { lc0.z -= stepDir.z; tMax0.z -= tDelta0.z; }
+        }
+
+        vec3 tDelta1 = absInv * 4.0;
+        int fastSteps = 0;
+
+        while (true) {
+            uint b0 = uint((lc0.x << 4) | (lc0.y << 2) | lc0.z);
+            uint bit0 = 1u << (b0 & 31u);
+            if ((((b0 < 32u) ? rLLo : rLHi) & bit0) != 0u) {
+                fastSteps++;
+                uint mat = readU16(valWordOff, rFirstVal + popcntPrefix64(rLLo, rLHi, b0));
+                ivec3 bx = lc0 << 4;
+                uint pCell = uint(bx.x) | (uint(bx.y) << 10u) | (uint(bx.z) << 20u);
+                hitBuf.hits[rIdx] = RayHit(t0, mat | (4u << 16u), pCell, packNormalSteps(n0, fastSteps));
+                return;
+            }
+            float tNext0 = min(tMax0.x, min(tMax0.y, tMax0.z));
+            if ((((b0 < 32u) ? rCLo : rCHi) & bit0) != 0u) {
+                float tLeave1 = min(leave, tNext0);
+                uint mNb = 4u + (rFirstChild + popcntPrefix64(rCLo, rCHi, b0)) * 6u;
+                uint mCLo = treeBuf.words[mNb + 0u], mCHi = treeBuf.words[mNb + 1u];
+                uint mLLo = treeBuf.words[mNb + 2u], mLHi = treeBuf.words[mNb + 3u];
+                if ((mCLo | mCHi | mLLo | mLHi) != 0u) {
+                    uint mFirstChild = treeBuf.words[mNb + 4u], mFirstVal = treeBuf.words[mNb + 5u];
+                    ivec3 box1 = lc0 << 4;
+                    float t1 = t0; ivec3 n1 = n0;
+                    vec3 p1 = rq.origin + rq.dir * t1;
+                    ivec3 lc1 = clamp(ivec3(floor((p1 - vec3(box1)) * 0.25)), ivec3(0), ivec3(3));
+                    vec3 tMax1 = vec3(
+                        move.x ? (float(box1.x + ((lc1.x + posStep.x) << 2)) - rq.origin.x) * inv.x : 1e30,
+                        move.y ? (float(box1.y + ((lc1.y + posStep.y) << 2)) - rq.origin.y) * inv.y : 1e30,
+                        move.z ? (float(box1.z + ((lc1.z + posStep.z) << 2)) - rq.origin.z) * inv.z : 1e30);
+                    if (move.x) {
+                        if (tMax1.x <= t1 && lc1.x != maxEdge.x) { lc1.x += stepDir.x; tMax1.x += tDelta1.x; }
+                        else if ((tMax1.x - tDelta1.x) > t1 && lc1.x != minEdge.x) { lc1.x -= stepDir.x; tMax1.x -= tDelta1.x; }
+                    }
+                    if (move.y) {
+                        if (tMax1.y <= t1 && lc1.y != maxEdge.y) { lc1.y += stepDir.y; tMax1.y += tDelta1.y; }
+                        else if ((tMax1.y - tDelta1.y) > t1 && lc1.y != minEdge.y) { lc1.y -= stepDir.y; tMax1.y -= tDelta1.y; }
+                    }
+                    if (move.z) {
+                        if (tMax1.z <= t1 && lc1.z != maxEdge.z) { lc1.z += stepDir.z; tMax1.z += tDelta1.z; }
+                        else if ((tMax1.z - tDelta1.z) > t1 && lc1.z != minEdge.z) { lc1.z -= stepDir.z; tMax1.z -= tDelta1.z; }
+                    }
+
+                    while (true) {
+                        uint b1 = uint((lc1.x << 4) | (lc1.y << 2) | lc1.z);
+                        uint bit1 = 1u << (b1 & 31u);
+                        if ((((b1 < 32u) ? mLLo : mLHi) & bit1) != 0u) {
+                            fastSteps++;
+                            uint mat = readU16(valWordOff, mFirstVal + popcntPrefix64(mLLo, mLHi, b1));
+                            ivec3 bx = box1 | (lc1 << 2);
+                            uint pCell = uint(bx.x) | (uint(bx.y) << 10u) | (uint(bx.z) << 20u);
+                            hitBuf.hits[rIdx] = RayHit(t1, mat | (2u << 16u), pCell, packNormalSteps(n1, fastSteps));
+                            return;
+                        }
+                        float tNext1 = min(tMax1.x, min(tMax1.y, tMax1.z));
+                        if ((((b1 < 32u) ? mCLo : mCHi) & bit1) != 0u) {
+                            float tLeave2 = min(tLeave1, tNext1);
+                            uint lNb = 4u + (mFirstChild + popcntPrefix64(mCLo, mCHi, b1)) * 6u;
+                            uint lLLo = treeBuf.words[lNb + 2u], lLHi = treeBuf.words[lNb + 3u];
+                            if ((lLLo | lLHi) != 0u) {
+                                uint lFirstVal = treeBuf.words[lNb + 5u];
+                                ivec3 box2 = box1 | (lc1 << 2);
+                                float t2 = t1; ivec3 n2 = n1;
+                                vec3 p2 = rq.origin + rq.dir * t2;
+                                ivec3 lc2 = clamp(ivec3(floor(p2)) - box2, ivec3(0), ivec3(3));
+                                vec3 tMax2 = vec3(
+                                    move.x ? (float(box2.x + lc2.x + posStep.x) - rq.origin.x) * inv.x : 1e30,
+                                    move.y ? (float(box2.y + lc2.y + posStep.y) - rq.origin.y) * inv.y : 1e30,
+                                    move.z ? (float(box2.z + lc2.z + posStep.z) - rq.origin.z) * inv.z : 1e30);
+                                if (move.x) {
+                                    if (tMax2.x <= t2 && lc2.x != maxEdge.x) { lc2.x += stepDir.x; tMax2.x += absInv.x; }
+                                    else if ((tMax2.x - absInv.x) > t2 && lc2.x != minEdge.x) { lc2.x -= stepDir.x; tMax2.x -= absInv.x; }
+                                }
+                                if (move.y) {
+                                    if (tMax2.y <= t2 && lc2.y != maxEdge.y) { lc2.y += stepDir.y; tMax2.y += absInv.y; }
+                                    else if ((tMax2.y - absInv.y) > t2 && lc2.y != minEdge.y) { lc2.y -= stepDir.y; tMax2.y -= absInv.y; }
+                                }
+                                if (move.z) {
+                                    if (tMax2.z <= t2 && lc2.z != maxEdge.z) { lc2.z += stepDir.z; tMax2.z += absInv.z; }
+                                    else if ((tMax2.z - absInv.z) > t2 && lc2.z != minEdge.z) { lc2.z -= stepDir.z; tMax2.z -= absInv.z; }
+                                }
+
+                                while (true) {
+                                    fastSteps++;
+                                    uint b2 = uint((lc2.x << 4) | (lc2.y << 2) | lc2.z);
+                                    if ((((b2 < 32u) ? lLLo : lLHi) & (1u << (b2 & 31u))) != 0u) {
+                                        uint mat = readU16(valWordOff, lFirstVal + popcntPrefix64(lLLo, lLHi, b2));
+                                        ivec3 bx = box2 | lc2;
+                                        uint pCell = uint(bx.x) | (uint(bx.y) << 10u) | (uint(bx.z) << 20u);
+                                        hitBuf.hits[rIdx] = RayHit(t2, mat, pCell, packNormalSteps(n2, fastSteps));
+                                        return;
+                                    }
+                                    float tNext2 = min(tMax2.x, min(tMax2.y, tMax2.z));
+                                    if (tNext2 >= tLeave2) break;
+                                    t2 = max(t2, tNext2); n2 = ivec3(0);
+                                    if (tMax2.x <= tNext2) { lc2.x += stepDir.x; tMax2.x += absInv.x; n2.x = -stepDir.x; }
+                                    if (tMax2.y <= tNext2) { lc2.y += stepDir.y; tMax2.y += absInv.y; if (n2.x == 0) n2.y = -stepDir.y; }
+                                    if (tMax2.z <= tNext2) { lc2.z += stepDir.z; tMax2.z += absInv.z; if (n2.x == 0 && n2.y == 0) n2.z = -stepDir.z; }
+                                    if (((uint(lc2.x) | uint(lc2.y) | uint(lc2.z)) & ~3u) != 0u) break;
+                                }
+                            }
+                        } else {
+                            fastSteps++;
+                        }
+                        if (tNext1 >= tLeave1) break;
+                        t1 = max(t1, tNext1); n1 = ivec3(0);
+                        if (tMax1.x <= tNext1) { lc1.x += stepDir.x; tMax1.x += tDelta1.x; n1.x = -stepDir.x; }
+                        if (tMax1.y <= tNext1) { lc1.y += stepDir.y; tMax1.y += tDelta1.y; if (n1.x == 0) n1.y = -stepDir.y; }
+                        if (tMax1.z <= tNext1) { lc1.z += stepDir.z; tMax1.z += tDelta1.z; if (n1.x == 0 && n1.y == 0) n1.z = -stepDir.z; }
+                        if (((uint(lc1.x) | uint(lc1.y) | uint(lc1.z)) & ~3u) != 0u) break;
+                    }
+                }
+            } else {
+                fastSteps++;
+            }
+            if (tNext0 >= leave) { hitBuf.hits[rIdx] = miss; return; }
+            t0 = max(t0, tNext0); n0 = ivec3(0);
+            if (tMax0.x <= tNext0) { lc0.x += stepDir.x; tMax0.x += tDelta0.x; n0.x = -stepDir.x; }
+            if (tMax0.y <= tNext0) { lc0.y += stepDir.y; tMax0.y += tDelta0.y; if (n0.x == 0) n0.y = -stepDir.y; }
+            if (tMax0.z <= tNext0) { lc0.z += stepDir.z; tMax0.z += tDelta0.z; if (n0.x == 0 && n0.y == 0) n0.z = -stepDir.z; }
+            if (((uint(lc0.x) | uint(lc0.y) | uint(lc0.z)) & ~3u) != 0u) { hitBuf.hits[rIdx] = miss; return; }
+        }
+    }
 
     ivec3 c = ivec3(
         move.x ? reconcileCell(0, side, rq.origin.x, rq.dir.x, inv.x, t) : entryCoordStatic(rq.origin.x, side),

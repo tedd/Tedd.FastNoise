@@ -23,15 +23,13 @@ internal readonly struct OctaveFrame2D
     public readonly bool IsRotated;
     public readonly bool UseHermite;
 
-    public static OctaveFrame2D Create(
-        int baseSeed,
+    internal static void ComputeMatrix(
         int octaveIndex,
         double frequency,
-        float amplitude,
-        double worldOriginX,
-        double worldOriginY,
         bool rotateOctave,
-        NoiseType2 noiseType = NoiseType2.Gradient)
+        NoiseType2 noiseType,
+        out double m00, out double m01,
+        out double m10, out double m11)
     {
         // Exact Pythagorean 2D orthonormal rotation: [0.8, -0.6; 0.6, 0.8] (det = 1.0 exactly).
         double r00 = 1.0, r01 = 0.0, r10 = 0.0, r11 = 1.0;
@@ -47,8 +45,8 @@ internal readonly struct OctaveFrame2D
             }
         }
 
-        double m00 = r00 * frequency, m01 = r01 * frequency;
-        double m10 = r10 * frequency, m11 = r11 * frequency;
+        m00 = r00 * frequency; m01 = r01 * frequency;
+        m10 = r10 * frequency; m11 = r11 * frequency;
 
         if (noiseType == NoiseType2.Simplex)
         {
@@ -58,6 +56,19 @@ internal readonly struct OctaveFrame2D
             m00 += s0; m01 += s1;
             m10 += s0; m11 += s1;
         }
+    }
+
+    public static OctaveFrame2D Create(
+        int baseSeed,
+        int octaveIndex,
+        double frequency,
+        float amplitude,
+        double worldOriginX,
+        double worldOriginY,
+        bool rotateOctave,
+        NoiseType2 noiseType = NoiseType2.Gradient)
+    {
+        ComputeMatrix(octaveIndex, frequency, rotateOctave, noiseType, out double m00, out double m01, out double m10, out double m11);
 
         double ux0 = m00 * worldOriginX + m01 * worldOriginY;
         double uy0 = m10 * worldOriginX + m11 * worldOriginY;
@@ -117,16 +128,14 @@ internal readonly struct OctaveFrame3D
     public readonly bool IsRotated;
     public readonly bool UseHermite;
 
-    public static OctaveFrame3D Create(
-        int baseSeed,
+    internal static void ComputeMatrix(
         int octaveIndex,
         double frequency,
-        float amplitude,
-        double worldOriginX,
-        double worldOriginY,
-        double worldOriginZ,
         bool rotateOctave,
-        NoiseType2 noiseType = NoiseType2.Gradient)
+        NoiseType2 noiseType,
+        out double m00, out double m01, out double m02,
+        out double m10, out double m11, out double m12,
+        out double m20, out double m21, out double m22)
     {
         // Exact rational 3x3 Pythagorean orthonormal rotation (1/9 * [4,-7,4; 8,4,-1; -1,4,8], det = +1, R^T * R = I).
         double r00 = 1, r01 = 0, r02 = 0;
@@ -156,9 +165,9 @@ internal readonly struct OctaveFrame3D
             }
         }
 
-        double m00 = r00 * frequency, m01 = r01 * frequency, m02 = r02 * frequency;
-        double m10 = r10 * frequency, m11 = r11 * frequency, m12 = r12 * frequency;
-        double m20 = r20 * frequency, m21 = r21 * frequency, m22 = r22 * frequency;
+        m00 = r00 * frequency; m01 = r01 * frequency; m02 = r02 * frequency;
+        m10 = r10 * frequency; m11 = r11 * frequency; m12 = r12 * frequency;
+        m20 = r20 * frequency; m21 = r21 * frequency; m22 = r22 * frequency;
 
         // Pre-fold Simplex skew matrix so integer lattice wrap (Floor) happens in skewed simplex cell space!
         if (noiseType == NoiseType2.Simplex)
@@ -171,6 +180,23 @@ internal readonly struct OctaveFrame3D
             m10 += s0; m11 += s1; m12 += s2;
             m20 += s0; m21 += s1; m22 += s2;
         }
+    }
+
+    public static OctaveFrame3D Create(
+        int baseSeed,
+        int octaveIndex,
+        double frequency,
+        float amplitude,
+        double worldOriginX,
+        double worldOriginY,
+        double worldOriginZ,
+        bool rotateOctave,
+        NoiseType2 noiseType = NoiseType2.Gradient)
+    {
+        ComputeMatrix(octaveIndex, frequency, rotateOctave, noiseType,
+            out double m00, out double m01, out double m02,
+            out double m10, out double m11, out double m12,
+            out double m20, out double m21, out double m22);
 
         double ux0 = m00 * worldOriginX + m01 * worldOriginY + m02 * worldOriginZ;
         double uy0 = m10 * worldOriginX + m11 * worldOriginY + m12 * worldOriginZ;

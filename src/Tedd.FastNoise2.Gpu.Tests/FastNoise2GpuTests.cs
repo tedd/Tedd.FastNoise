@@ -270,6 +270,10 @@ public sealed unsafe class FastNoise2GpuTests
         byte[] raySpv = VulkanTree64RayTracer.CompileRayShader();
         Assert.Equal(0x07230203u, BitConverter.ToUInt32(raySpv));
 
+        Assert.Equal(0x07230203u, BitConverter.ToUInt32(VulkanTree64SceneRenderer.CompileSceneRayBatchShader()));
+        Assert.Equal(0x07230203u, BitConverter.ToUInt32(VulkanTree64SceneRenderer.CompileSceneCameraShader()));
+        Assert.Equal(0x07230203u, BitConverter.ToUInt32(VulkanTree64SceneRenderer.CompileSceneCameraFast64Shader()));
+
         var graph = CreateTerrainAndCaveVolumeGraph();
         string evalSrc = VulkanTree64Producer.GenerateEvalShaderSource(graph);
         Assert.DoesNotContain("GL_ARB_gpu_shader_fp64", evalSrc, StringComparison.Ordinal);
@@ -440,5 +444,207 @@ public sealed unsafe class FastNoise2GpuTests
         Assert.True(coarseLen < encodedByteLen / 4);
         var gpuCoarseTree = Tree64<ushort>.FromEncoded(treeBuf.AsSpan<byte>(coarseLen));
         Assert.True(gpuCoarseTree.AsSpan().IsWellFormed());
+    }
+
+    [Fact]
+    public void GpuSceneChunkEntryFromEncodedPacketComputesExactVoxelTightSubAabb()
+    {
+        var dense = new ushort[64 * 64 * 64];
+        dense[(11 * 64 + 5) * 64 + 42] = 2;
+        dense[(53 * 64 + 27) * 64 + 60] = 3;
+        var tree = new Tree64<ushort>(levels: 6, dense, DenseVoxelLayout.Linear);
+        ReadOnlySpan<uint> words = MemoryMarshal.Cast<byte, uint>(tree.Data.Span);
+
+        var entry = GpuSceneChunkEntry.FromEncodedPacket(100u, words);
+        Assert.Equal(100u, entry.WordOffsetOrUniform);
+        Assert.Equal(11u, entry.BoundsMinPacked & 255u);
+        Assert.Equal(5u, (entry.BoundsMinPacked >> 8) & 255u);
+        Assert.Equal(42u, (entry.BoundsMinPacked >> 16) & 255u);
+        Assert.Equal(53u, entry.BoundsMaxPacked & 255u);
+        Assert.Equal(27u, (entry.BoundsMaxPacked >> 8) & 255u);
+        Assert.Equal(60u, (entry.BoundsMaxPacked >> 16) & 255u);
+
+        var emptyTree = new Tree64<ushort>(levels: 6, (ushort)0);
+        var emptyEntry = GpuSceneChunkEntry.FromEncodedPacket(0u, MemoryMarshal.Cast<byte, uint>(emptyTree.Data.Span));
+        Assert.Equal(GpuSceneChunkEntry.EmptySentinel, emptyEntry.WordOffsetOrUniform);
+    }
+
+    [Gpu2Fact]
+    public void GpuBatchTree64ProducerAndMultiChunkSceneRendererMatchCpuOracle()
+    {
+        using var vk = new HeadlessVulkanFixture2();
+        var graph = CreateTerrainAndCaveVolumeGraph();
+
+        using var producer = new VulkanTree64Producer(vk.Vk, vk.Device, graph, maxBindings: 16);
+        using var sceneRenderer = new VulkanTree64SceneRenderer(vk.Vk, vk.Device);
+
+        const int levels = 6;
+        const int batchCount = 4; // 2x1x2 world: chunk0=LOD0, chunk1=LOD2, chunk2=empty sky, chunk3=uniform deep stone
+        static ulong Align256(ulong n) => (n + 255ul) & ~255ul;
+        ulong frameBytes = producer.RequiredFrameBytes;
+        ulong scrBytes = VulkanTree64Producer.RequiredScratchBytes(levels, out _, out _);
+        ulong outBytes = VulkanTree64Producer.RequiredOutputBytes(levels);
+        ulong frameStride = Align256(frameBytes);
+        ulong scrStride = Align256(scrBytes);
+        ulong outStride = Align256(outBytes);
+
+        using var frameBuf = vk.AllocateHostBuffer(frameStride * batchCount, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit);
+        using var scrBuf = vk.AllocateHostBuffer(scrStride * batchCount, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
+        using var outBuf = vk.AllocateHostBuffer(outStride * batchCount, BufferUsageFlags.StorageBufferBit);
+
+        var binds = new VulkanTree64Producer.Binding[batchCount];
+        var reqs = new Tree64ChunkRequest[]
+        {
+            new(0.0, 0.0, 0.0, 1f, 0),       // detailed terrain + caves (LOD 0)
+            new(64.0, 0.0, 0.0, 1f, 2),      // coarse distant terrain (LOD 2)
+            new(0.0, 500.0, 64.0, 1f, 0),    // empty sky -> collapses to 16B Empty
+            new(64.0, -500.0, 64.0, 1f, 0),  // deep solid rock (below caves? let's verify well-formed)
+        };
+        try
+        {
+            for (int c = 0; c < batchCount; c++)
+            {
+                binds[c] = producer.Bind(
+                    frameBuf.Buffer, frameBytes,
+                    scrBuf.Buffer, scrBytes,
+                    outBuf.Buffer, outBytes,
+                    frameOffset: (ulong)c * frameStride,
+                    scratchOffset: (ulong)c * scrStride,
+                    outputOffset: (ulong)c * outStride);
+            }
+
+            vk.Execute(cmd => producer.RecordBatch(cmd, binds, reqs, levels));
+
+            var cpuTrees = new Tree64<ushort>[batchCount];
+            var dirEntries = new GpuSceneChunkEntry[batchCount];
+            var arenaWords = new System.Collections.Generic.List<uint>(65536);
+
+            for (int c = 0; c < batchCount; c++)
+            {
+                var sliceBytes = outBuf.AsSpan<byte>((int)(outStride * batchCount)).Slice((int)((ulong)c * outStride), (int)outBytes);
+                var sliceWords = MemoryMarshal.Cast<byte, uint>(sliceBytes);
+                int byteLen = VulkanTree64Producer.ReadEncodedByteLength(sliceWords[..4]);
+                var tree = Tree64<ushort>.FromEncoded(sliceBytes[..byteLen]);
+                Assert.True(tree.AsSpan().IsWellFormed(), $"Chunk {c} not well-formed");
+                cpuTrees[c] = tree;
+
+                if (c == 2)
+                {
+                    Assert.Equal(16, byteLen);
+                    Assert.Equal(Tree64StorageKind.Empty, tree.AsSpan().StorageKind);
+                }
+                if (c == 0)
+                {
+                    // Compacted LOD0 chunk must be significantly smaller than raw uncompacted (>350 KB)
+                    Assert.True(byteLen < 250_000, $"Expected compacted GPU Tree64 < 250 KB, got {byteLen} B");
+                    var refCpu = Voxtree64Compiler.CompileVolume(graph, levels, 0.0, 0.0, 0.0, 1f, 0);
+                    int eq = 0, tot = 0;
+                    for (int x = 0; x < 64; x += 4)
+                        for (int y = 0; y < 64; y += 4)
+                            for (int z = 0; z < 64; z += 4)
+                            {
+                                tot++;
+                                if (refCpu.Get(x, y, z) == tree.Get(x, y, z)) eq++;
+                            }
+                    Assert.True((double)eq / tot > 0.999, $"Batch chunk 0 CPU parity {(double)eq / tot:P3}");
+                }
+
+                var pktWords = sliceWords[..(byteLen >> 2)];
+                if (tree.AsSpan().StorageKind == Tree64StorageKind.Empty)
+                    dirEntries[c] = GpuSceneChunkEntry.Empty;
+                else if (tree.AsSpan().StorageKind == Tree64StorageKind.Uniform)
+                    dirEntries[c] = GpuSceneChunkEntry.FromEncodedPacket(0u, pktWords);
+                else
+                {
+                    uint baseW = (uint)arenaWords.Count;
+                    dirEntries[c] = GpuSceneChunkEntry.FromEncodedPacket(baseW, pktWords);
+                    foreach (uint w in pktWords) arenaWords.Add(w);
+                }
+            }
+
+            // Pack 2x1x2 world grid into VRAM and test both RecordRayBatch and RecordRenderCamera (primary + shadowed):
+            if (arenaWords.Count == 0) arenaWords.Add(0u);
+            ulong dirBytes = (ulong)(dirEntries.Length * sizeof(GpuSceneChunkEntry));
+            ulong arenaBytes = (ulong)(arenaWords.Count * sizeof(uint));
+            using var dirBuf = vk.AllocateHostBuffer(dirBytes, BufferUsageFlags.StorageBufferBit);
+            using var arenaBuf = vk.AllocateHostBuffer(arenaBytes, BufferUsageFlags.StorageBufferBit);
+            dirEntries.AsSpan().CopyTo(dirBuf.AsSpan<GpuSceneChunkEntry>(dirEntries.Length));
+            CollectionsMarshal.AsSpan(arenaWords).CopyTo(arenaBuf.AsSpan<uint>(arenaWords.Count));
+
+            const int rayCount = 256;
+            using var rayBuf = vk.AllocateHostBuffer((ulong)(rayCount * sizeof(GpuRayQuery)), BufferUsageFlags.StorageBufferBit);
+            using var hitBuf = vk.AllocateHostBuffer((ulong)(rayCount * sizeof(GpuRayHitResult)), BufferUsageFlags.StorageBufferBit);
+            using var rayBind = sceneRenderer.BindRayBatch(dirBuf.Buffer, dirBytes, arenaBuf.Buffer, arenaBytes, rayBuf.Buffer, rayBuf.SizeBytes, hitBuf.Buffer, hitBuf.SizeBytes);
+
+            var rays = rayBuf.AsSpan<GpuRayQuery>(rayCount);
+            var rng = new Random(9001);
+            for (int i = 0; i < rayCount; i++)
+            {
+                Vector3 origin = new((float)(rng.NextDouble() * 140.0 - 6.0), (float)(42.0 + rng.NextDouble() * 30.0), (float)(rng.NextDouble() * 140.0 - 6.0));
+                Vector3 target = new((float)(rng.NextDouble() * 120.0 + 4.0), (float)(rng.NextDouble() * 26.0 + 2.0), (float)(rng.NextDouble() * 120.0 + 4.0));
+                rays[i] = new GpuRayQuery { Origin = origin, MaxDistance = 300f, Direction = Vector3.Normalize(target - origin) };
+            }
+
+            vk.Execute(cmd => sceneRenderer.RecordRayBatch(cmd, rayBind, gridX: 2, gridY: 1, gridZ: 2, chunkLevels: 6, rayCount: rayCount));
+
+            var hits = hitBuf.AsSpan<GpuRayHitResult>(rayCount);
+            int matched = 0, validHits = 0;
+            for (int i = 0; i < rayCount; i++)
+            {
+                var q = rays[i];
+                bool cpuHitOk = false;
+                float bestDist = q.MaxDistance;
+                ushort bestMat = 0;
+                for (int cz = 0; cz < 2; cz++)
+                    for (int cx = 0; cx < 2; cx++)
+                    {
+                        var t = cpuTrees[cx + 2 * cz];
+                        if (t.AsSpan().StorageKind == Tree64StorageKind.Empty) continue;
+                        if (t.Raycast(q.Origin - new Vector3(cx * 64f, 0f, cz * 64f), q.Direction, bestDist, out var ch))
+                        {
+                            cpuHitOk = true;
+                            bestDist = ch.Distance;
+                            bestMat = ch.Value;
+                        }
+                    }
+                var gh = hits[i];
+                if (cpuHitOk == gh.Hit && (!cpuHitOk || (bestMat == gh.Material && MathF.Abs(bestDist - gh.Distance) < 1e-2f)))
+                    matched++;
+                if (cpuHitOk) validHits++;
+            }
+            Assert.True(validHits > 100, $"Expected >100 multi-chunk hits, got {validHits}");
+            Assert.True(matched >= rayCount - 2, $"Multi-chunk scene raybatch matched {matched}/{rayCount}");
+
+            // Verify direct GPU camera rendering (both fast64 primary and shadowed general pipeline):
+            const int imgW = 128, imgH = 72;
+            ulong rgbaBytes = (ulong)(imgW * imgH * sizeof(uint));
+            using var rgbaBuf = vk.AllocateHostBuffer(rgbaBytes, BufferUsageFlags.StorageBufferBit);
+            using var camBind = sceneRenderer.BindCameraOutput(dirBuf.Buffer, dirBytes, arenaBuf.Buffer, arenaBytes, rgbaBuf.Buffer, rgbaBytes);
+
+            Vector3 camOrigin = new(-18f, 76f, -18f);
+            Vector3 fwd = Vector3.Normalize(new Vector3(56f, 20f, 56f) - camOrigin);
+            Vector3 right = Vector3.Normalize(Vector3.Cross(fwd, Vector3.UnitY));
+            Vector3 up = Vector3.Cross(right, fwd);
+            var cam = new GpuSceneCamera
+            {
+                Origin = camOrigin, Forward = fwd, Right = right, Up = up,
+                TanHalfFovY = 0.57735f, MaxDistance = 400f, Flags = 0u
+            };
+            vk.Execute(cmd => sceneRenderer.RecordRenderCamera(cmd, camBind, in cam, 2, 1, 2, 6, imgW, imgH));
+            var primaryPx = rgbaBuf.AsSpan<uint>(imgW * imgH).ToArray();
+            Assert.Contains(primaryPx, p => p != primaryPx[0]); // Non-trivial rendered image (sky + terrain)
+
+            cam.Flags = 1u; // Enable directional sun shadows (general pipeline)
+            vk.Execute(cmd => sceneRenderer.RecordRenderCamera(cmd, camBind, in cam, 2, 1, 2, 6, imgW, imgH));
+            var shadowPx = rgbaBuf.AsSpan<uint>(imgW * imgH);
+            int diffPx = 0;
+            for (int i = 0; i < primaryPx.Length; i++)
+                if (primaryPx[i] != shadowPx[i]) diffPx++;
+            Assert.True(diffPx > 50, $"Expected directional shadows to darken terrain pixels, diff={diffPx}");
+        }
+        finally
+        {
+            foreach (var b in binds) b?.Dispose();
+        }
     }
 }
