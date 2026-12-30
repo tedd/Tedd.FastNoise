@@ -798,6 +798,9 @@ public sealed partial class CompiledGraph2
     // Core Grid & Point Execution Engines
     // -------------------------------------------------------------------------
 
+    /// <summary>Largest octave count whose origins are held on the stack (32 bytes each).</summary>
+    private const int StackOctaveLimit = 64;
+
     private unsafe void Fill2DCore(float** planePtrs, float* interleavedBase, in WorldRegion2D region, NoiseBackend2 backend)
     {
         int w = region.Width, h = region.Height;
@@ -808,37 +811,17 @@ public sealed partial class CompiledGraph2
         bool useSimd = backend != NoiseBackend2.Scalar && Vector.IsHardwareAccelerated;
 
         int octLen = _octaves.Length;
-        var originsArr = octLen > 0 ? new OctaveOrigin[octLen] : Array.Empty<OctaveOrigin>();
-        FillOctaveOrigins(region.OriginX, region.OriginY, 0.0, originsArr);
+        // Why: callers fill short runs at a high rate, so origins stay on the stack and only the Parallel methods capture.
+        Span<OctaveOrigin> origins = octLen <= StackOctaveLimit ? stackalloc OctaveOrigin[octLen] : new OctaveOrigin[octLen];
+        FillOctaveOrigins(region.OriginX, region.OriginY, 0.0, origins);
 
         int k = _outputs.Length;
-        fixed (OctaveOrigin* pOrigins = originsArr)
+        fixed (OctaveOrigin* pOrigins = origins)
         {
             OctaveOrigin* origPtr = pOrigins;
             if (useParallel)
             {
-                nint planePtrInt = (nint)planePtrs;
-                nint interPtrInt = (nint)interleavedBase;
-                nint origPtrInt = (nint)origPtr;
-                int shards = Math.Min(h, Environment.ProcessorCount);
-                Parallel.For(0, shards, s =>
-                {
-                    int y0 = (s * h) / shards;
-                    int y1 = ((s + 1) * h) / shards;
-                    float** rowPlanesBuf = stackalloc float*[k];
-                    float** rowPlanes = planePtrInt != 0 ? rowPlanesBuf : null;
-                    for (int y = y0; y < y1; y++)
-                    {
-                        nint rowElemOff = (nint)y * w;
-                        if (rowPlanes != null)
-                        {
-                            float** srcPlanes = (float**)planePtrInt;
-                            for (int c = 0; c < k; c++) rowPlanes[c] = srcPlanes[c] + rowElemOff;
-                        }
-                        float* rowInter = interPtrInt != 0 ? ((float*)interPtrInt) + rowElemOff * k : null;
-                        FillGridRow((OctaveOrigin*)origPtrInt, oxF, oyF, 0f, y * step, 0f, w, step, null, rowPlanes, rowInter, useSimd);
-                    }
-                });
+                Fill2DParallel(origPtr, planePtrs, interleavedBase, oxF, oyF, w, h, step, useSimd);
                 return;
             }
 
@@ -857,6 +840,35 @@ public sealed partial class CompiledGraph2
         }
     }
 
+    private unsafe void Fill2DParallel(
+        OctaveOrigin* origPtr, float** planePtrs, float* interleavedBase,
+        float oxF, float oyF, int w, int h, float step, bool useSimd)
+    {
+        int k = _outputs.Length;
+        nint planePtrInt = (nint)planePtrs;
+        nint interPtrInt = (nint)interleavedBase;
+        nint origPtrInt = (nint)origPtr;
+        int shards = Math.Min(h, Environment.ProcessorCount);
+        Parallel.For(0, shards, s =>
+        {
+            int y0 = (s * h) / shards;
+            int y1 = ((s + 1) * h) / shards;
+            float** rowPlanesBuf = stackalloc float*[k];
+            float** rowPlanes = planePtrInt != 0 ? rowPlanesBuf : null;
+            for (int y = y0; y < y1; y++)
+            {
+                nint rowElemOff = (nint)y * w;
+                if (rowPlanes != null)
+                {
+                    float** srcPlanes = (float**)planePtrInt;
+                    for (int c = 0; c < k; c++) rowPlanes[c] = srcPlanes[c] + rowElemOff;
+                }
+                float* rowInter = interPtrInt != 0 ? ((float*)interPtrInt) + rowElemOff * k : null;
+                FillGridRow((OctaveOrigin*)origPtrInt, oxF, oyF, 0f, y * step, 0f, w, step, null, rowPlanes, rowInter, useSimd);
+            }
+        });
+    }
+
     private unsafe void Fill3DCore(float** planePtrs, float* interleavedBase, in WorldRegion3D region, NoiseBackend2 backend)
     {
         int w = region.Width, h = region.Height, d = region.Depth;
@@ -871,119 +883,21 @@ public sealed partial class CompiledGraph2
         // Automatic 2D-in-3D column hoisting: evaluate Y-invariant 2D layers ONCE per Z-slice into L1 cache!
         if (_hoistPlan is { } plan && h >= 4)
         {
-            var colOrigs = plan.ColumnGraph._octaves.Length > 0 ? new OctaveOrigin[plan.ColumnGraph._octaves.Length] : Array.Empty<OctaveOrigin>();
-            var voxOrigs = plan.VoxelGraph._octaves.Length > 0 ? new OctaveOrigin[plan.VoxelGraph._octaves.Length] : Array.Empty<OctaveOrigin>();
-            plan.ColumnGraph.FillOctaveOrigins(region.OriginX, region.OriginY, region.OriginZ, colOrigs);
-            plan.VoxelGraph.FillOctaveOrigins(region.OriginX, region.OriginY, region.OriginZ, voxOrigs);
-            int fCount = plan.FrontierCount;
-
-            fixed (OctaveOrigin* pColOrig = colOrigs)
-            fixed (OctaveOrigin* pVoxOrig = voxOrigs)
-            {
-                nint colOrigInt = (nint)pColOrig;
-                nint voxOrigInt = (nint)pVoxOrig;
-                nint planePtrInt = (nint)planePtrs;
-                nint interPtrInt = (nint)interleavedBase;
-
-                void ProcessZRange(int z0, int z1)
-                {
-                    float[] hoistBuf = ArrayPool<float>.Shared.Rent(fCount * w);
-                    try
-                    {
-                        fixed (float* hoistBase = hoistBuf)
-                        {
-                            float** hoistPtrs = stackalloc float*[fCount];
-                            for (int f = 0; f < fCount; f++)
-                                hoistPtrs[f] = hoistBase + (nint)f * w;
-
-                            float** rowPlanesBuf = stackalloc float*[k];
-                    float** rowPlanes = planePtrInt != 0 ? rowPlanesBuf : null;
-                            float** srcPlanes = (float**)planePtrInt;
-                            float* srcInter = (float*)interPtrInt;
-
-                            for (int z = z0; z < z1; z++)
-                            {
-                                float lz = z * step;
-                                // 1. Evaluate 2D Y-invariant frontier ONCE for this Z slice:
-                                plan.ColumnGraph.FillGridRow(
-                                    (OctaveOrigin*)colOrigInt, oxF, oyF, ozF, 0f, lz, w, step,
-                                    null, hoistPtrs, null, useSimd);
-
-                                // 2. Reuse L1-hot hoisted row across all Y = 0..h-1:
-                                for (int y = 0; y < h; y++)
-                                {
-                                    nint rowElemOff = ((nint)z * h + y) * w;
-                                    if (rowPlanes != null)
-                                    {
-                                        for (int c = 0; c < k; c++) rowPlanes[c] = srcPlanes[c] + rowElemOff;
-                                    }
-                                    float* rowInter = srcInter != null ? srcInter + rowElemOff * k : null;
-                                    plan.VoxelGraph.FillGridRow(
-                                        (OctaveOrigin*)voxOrigInt, oxF, oyF, ozF, y * step, lz, w, step,
-                                        hoistPtrs, rowPlanes, rowInter, useSimd);
-                                }
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        ArrayPool<float>.Shared.Return(hoistBuf);
-                    }
-                }
-
-                if (useParallel && d >= 2)
-                {
-                    int shards = Math.Min(d, Environment.ProcessorCount);
-                    Parallel.For(0, shards, s =>
-                    {
-                        int z0 = (s * d) / shards;
-                        int z1 = ((s + 1) * d) / shards;
-                        if (z1 > z0) ProcessZRange(z0, z1);
-                    });
-                }
-                else
-                {
-                    ProcessZRange(0, d);
-                }
-            }
+            Fill3DHoisted(plan, planePtrs, interleavedBase, in region, useParallel, useSimd);
             return;
         }
 
         // Standard 3D fill (no hoistable 2D subgraphs, or h < 4):
         int octLen = _octaves.Length;
-        var originsArr = octLen > 0 ? new OctaveOrigin[octLen] : Array.Empty<OctaveOrigin>();
-        FillOctaveOrigins(region.OriginX, region.OriginY, region.OriginZ, originsArr);
+        Span<OctaveOrigin> origins = octLen <= StackOctaveLimit ? stackalloc OctaveOrigin[octLen] : new OctaveOrigin[octLen];
+        FillOctaveOrigins(region.OriginX, region.OriginY, region.OriginZ, origins);
 
-        fixed (OctaveOrigin* pOrigins = originsArr)
+        fixed (OctaveOrigin* pOrigins = origins)
         {
             OctaveOrigin* origPtr = pOrigins;
             if (useParallel)
             {
-                nint planePtrInt = (nint)planePtrs;
-                nint interPtrInt = (nint)interleavedBase;
-                nint origPtrInt = (nint)origPtr;
-                int shards = Math.Min(totalRows, Environment.ProcessorCount);
-                Parallel.For(0, shards, s =>
-                {
-                    int r0 = (s * totalRows) / shards;
-                    int r1 = ((s + 1) * totalRows) / shards;
-                    float** rowPlanesBuf = stackalloc float*[k];
-                    float** rowPlanes = planePtrInt != 0 ? rowPlanesBuf : null;
-                    float** srcPlanes = (float**)planePtrInt;
-                    float* srcInter = (float*)interPtrInt;
-                    for (int rowIdx = r0; rowIdx < r1; rowIdx++)
-                    {
-                        int z = rowIdx / h;
-                        int y = rowIdx - z * h;
-                        nint rowElemOff = (nint)rowIdx * w;
-                        if (rowPlanes != null)
-                        {
-                            for (int c = 0; c < k; c++) rowPlanes[c] = srcPlanes[c] + rowElemOff;
-                        }
-                        float* rowInter = srcInter != null ? srcInter + rowElemOff * k : null;
-                        FillGridRow((OctaveOrigin*)origPtrInt, oxF, oyF, ozF, y * step, z * step, w, step, null, rowPlanes, rowInter, useSimd);
-                    }
-                });
+                Fill3DParallel(origPtr, planePtrs, interleavedBase, oxF, oyF, ozF, w, h, totalRows, step, useSimd);
                 return;
             }
 
@@ -1004,6 +918,123 @@ public sealed partial class CompiledGraph2
                 }
             }
         }
+    }
+
+    private unsafe void Fill3DHoisted(
+        ColumnHoistPlan plan, float** planePtrs, float* interleavedBase,
+        in WorldRegion3D region, bool useParallel, bool useSimd)
+    {
+        int w = region.Width, h = region.Height, d = region.Depth;
+        float step = region.Step;
+        float oxF = (float)region.OriginX, oyF = (float)region.OriginY, ozF = (float)region.OriginZ;
+        int k = _outputs.Length;
+        var colOrigs = plan.ColumnGraph._octaves.Length > 0 ? new OctaveOrigin[plan.ColumnGraph._octaves.Length] : Array.Empty<OctaveOrigin>();
+        var voxOrigs = plan.VoxelGraph._octaves.Length > 0 ? new OctaveOrigin[plan.VoxelGraph._octaves.Length] : Array.Empty<OctaveOrigin>();
+        plan.ColumnGraph.FillOctaveOrigins(region.OriginX, region.OriginY, region.OriginZ, colOrigs);
+        plan.VoxelGraph.FillOctaveOrigins(region.OriginX, region.OriginY, region.OriginZ, voxOrigs);
+        int fCount = plan.FrontierCount;
+
+        fixed (OctaveOrigin* pColOrig = colOrigs)
+        fixed (OctaveOrigin* pVoxOrig = voxOrigs)
+        {
+            nint colOrigInt = (nint)pColOrig;
+            nint voxOrigInt = (nint)pVoxOrig;
+            nint planePtrInt = (nint)planePtrs;
+            nint interPtrInt = (nint)interleavedBase;
+
+            void ProcessZRange(int z0, int z1)
+            {
+                float[] hoistBuf = ArrayPool<float>.Shared.Rent(fCount * w);
+                try
+                {
+                    fixed (float* hoistBase = hoistBuf)
+                    {
+                        float** hoistPtrs = stackalloc float*[fCount];
+                        for (int f = 0; f < fCount; f++)
+                            hoistPtrs[f] = hoistBase + (nint)f * w;
+
+                        float** rowPlanesBuf = stackalloc float*[k];
+                float** rowPlanes = planePtrInt != 0 ? rowPlanesBuf : null;
+                        float** srcPlanes = (float**)planePtrInt;
+                        float* srcInter = (float*)interPtrInt;
+
+                        for (int z = z0; z < z1; z++)
+                        {
+                            float lz = z * step;
+                            // 1. Evaluate 2D Y-invariant frontier ONCE for this Z slice:
+                            plan.ColumnGraph.FillGridRow(
+                                (OctaveOrigin*)colOrigInt, oxF, oyF, ozF, 0f, lz, w, step,
+                                null, hoistPtrs, null, useSimd);
+
+                            // 2. Reuse L1-hot hoisted row across all Y = 0..h-1:
+                            for (int y = 0; y < h; y++)
+                            {
+                                nint rowElemOff = ((nint)z * h + y) * w;
+                                if (rowPlanes != null)
+                                {
+                                    for (int c = 0; c < k; c++) rowPlanes[c] = srcPlanes[c] + rowElemOff;
+                                }
+                                float* rowInter = srcInter != null ? srcInter + rowElemOff * k : null;
+                                plan.VoxelGraph.FillGridRow(
+                                    (OctaveOrigin*)voxOrigInt, oxF, oyF, ozF, y * step, lz, w, step,
+                                    hoistPtrs, rowPlanes, rowInter, useSimd);
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    ArrayPool<float>.Shared.Return(hoistBuf);
+                }
+            }
+
+            if (useParallel && d >= 2)
+            {
+                int shards = Math.Min(d, Environment.ProcessorCount);
+                Parallel.For(0, shards, s =>
+                {
+                    int z0 = (s * d) / shards;
+                    int z1 = ((s + 1) * d) / shards;
+                    if (z1 > z0) ProcessZRange(z0, z1);
+                });
+            }
+            else
+            {
+                ProcessZRange(0, d);
+            }
+        }
+    }
+
+    private unsafe void Fill3DParallel(
+        OctaveOrigin* origPtr, float** planePtrs, float* interleavedBase,
+        float oxF, float oyF, float ozF, int w, int h, int totalRows, float step, bool useSimd)
+    {
+        int k = _outputs.Length;
+        nint planePtrInt = (nint)planePtrs;
+        nint interPtrInt = (nint)interleavedBase;
+        nint origPtrInt = (nint)origPtr;
+        int shards = Math.Min(totalRows, Environment.ProcessorCount);
+        Parallel.For(0, shards, s =>
+        {
+            int r0 = (s * totalRows) / shards;
+            int r1 = ((s + 1) * totalRows) / shards;
+            float** rowPlanesBuf = stackalloc float*[k];
+            float** rowPlanes = planePtrInt != 0 ? rowPlanesBuf : null;
+            float** srcPlanes = (float**)planePtrInt;
+            float* srcInter = (float*)interPtrInt;
+            for (int rowIdx = r0; rowIdx < r1; rowIdx++)
+            {
+                int z = rowIdx / h;
+                int y = rowIdx - z * h;
+                nint rowElemOff = (nint)rowIdx * w;
+                if (rowPlanes != null)
+                {
+                    for (int c = 0; c < k; c++) rowPlanes[c] = srcPlanes[c] + rowElemOff;
+                }
+                float* rowInter = srcInter != null ? srcInter + rowElemOff * k : null;
+                FillGridRow((OctaveOrigin*)origPtrInt, oxF, oyF, ozF, y * step, z * step, w, step, null, rowPlanes, rowInter, useSimd);
+            }
+        });
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -1153,10 +1184,10 @@ public sealed partial class CompiledGraph2
         int k = _outputs.Length;
 
         int octLen = _octaves.Length;
-        var originsArr = octLen > 0 ? new OctaveOrigin[octLen] : Array.Empty<OctaveOrigin>();
-        FillOctaveOrigins(originX, originY, originZ, originsArr);
+        Span<OctaveOrigin> origins = octLen <= StackOctaveLimit ? stackalloc OctaveOrigin[octLen] : new OctaveOrigin[octLen];
+        FillOctaveOrigins(originX, originY, originZ, origins);
 
-        fixed (OctaveOrigin* pOrigins = originsArr)
+        fixed (OctaveOrigin* pOrigins = origins)
         {
             if (useParallel)
             {
@@ -1165,44 +1196,10 @@ public sealed partial class CompiledGraph2
                 int shards = Math.Min(groups, Environment.ProcessorCount);
                 if (shards >= 2)
                 {
-                    nint origInt = (nint)pOrigins;
-                    nint pInInt = (nint)planarInPtrs;
-                    nint iInInt = (nint)interleavedIn;
-                    nint pOutInt = (nint)planarOutPtrs;
-                    nint iOutInt = (nint)interleavedOut;
-
-                    Parallel.For(0, shards, s =>
-                    {
-                        int g0 = (s * groups) / shards;
-                        int g1 = ((s + 1) * groups) / shards;
-                        int start = g0 * lanes;
-                        int end = s == shards - 1 ? sampleCount : g1 * lanes;
-                        int len = end - start;
-                        if (len <= 0) return;
-
-                        float** subInBuf = stackalloc float*[Math.Max(1, providedInCh)];
-                        float** subIn = pInInt != 0 ? subInBuf : null;
-                        if (subIn != null)
-                        {
-                            float** srcIn = (float**)pInInt;
-                            for (int c = 0; c < providedInCh; c++) subIn[c] = srcIn[c] + start;
-                        }
-                        float* subInterIn = iInInt != 0 ? ((float*)iInInt) + (nint)start * providedInCh : null;
-
-                        float** subOutBuf = stackalloc float*[k];
-                        float** subOut = pOutInt != 0 ? subOutBuf : null;
-                        if (subOut != null)
-                        {
-                            float** srcOut = (float**)pOutInt;
-                            for (int c = 0; c < k; c++) subOut[c] = srcOut[c] + start;
-                        }
-                        float* subInterOut = iOutInt != 0 ? ((float*)iOutInt) + (nint)start * k : null;
-
-                        FillPointsSlice(
-                            (OctaveOrigin*)origInt, oxF, oyF, ozF,
-                            subIn, subInterIn, providedInCh,
-                            subOut, subInterOut, len, useSimd);
-                    });
+                    FillPointsParallel(
+                        pOrigins, oxF, oyF, ozF,
+                        planarInPtrs, interleavedIn, providedInCh,
+                        planarOutPtrs, interleavedOut, sampleCount, lanes, groups, shards, useSimd);
                     return;
                 }
             }
@@ -1212,6 +1209,53 @@ public sealed partial class CompiledGraph2
                 planarInPtrs, interleavedIn, providedInCh,
                 planarOutPtrs, interleavedOut, sampleCount, useSimd);
         }
+    }
+
+    private unsafe void FillPointsParallel(
+        OctaveOrigin* pOrigins, float oxF, float oyF, float ozF,
+        float** planarInPtrs, float* interleavedIn, int providedInCh,
+        float** planarOutPtrs, float* interleavedOut,
+        int sampleCount, int lanes, int groups, int shards, bool useSimd)
+    {
+        int k = _outputs.Length;
+        nint origInt = (nint)pOrigins;
+        nint pInInt = (nint)planarInPtrs;
+        nint iInInt = (nint)interleavedIn;
+        nint pOutInt = (nint)planarOutPtrs;
+        nint iOutInt = (nint)interleavedOut;
+
+        Parallel.For(0, shards, s =>
+        {
+            int g0 = (s * groups) / shards;
+            int g1 = ((s + 1) * groups) / shards;
+            int start = g0 * lanes;
+            int end = s == shards - 1 ? sampleCount : g1 * lanes;
+            int len = end - start;
+            if (len <= 0) return;
+
+            float** subInBuf = stackalloc float*[Math.Max(1, providedInCh)];
+            float** subIn = pInInt != 0 ? subInBuf : null;
+            if (subIn != null)
+            {
+                float** srcIn = (float**)pInInt;
+                for (int c = 0; c < providedInCh; c++) subIn[c] = srcIn[c] + start;
+            }
+            float* subInterIn = iInInt != 0 ? ((float*)iInInt) + (nint)start * providedInCh : null;
+
+            float** subOutBuf = stackalloc float*[k];
+            float** subOut = pOutInt != 0 ? subOutBuf : null;
+            if (subOut != null)
+            {
+                float** srcOut = (float**)pOutInt;
+                for (int c = 0; c < k; c++) subOut[c] = srcOut[c] + start;
+            }
+            float* subInterOut = iOutInt != 0 ? ((float*)iOutInt) + (nint)start * k : null;
+
+            FillPointsSlice(
+                (OctaveOrigin*)origInt, oxF, oyF, ozF,
+                subIn, subInterIn, providedInCh,
+                subOut, subInterOut, len, useSimd);
+        });
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
