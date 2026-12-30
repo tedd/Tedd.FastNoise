@@ -15,6 +15,9 @@ public sealed partial class CompiledGraph2
 {
     private GraphKernelCompiler2.Avx2GridRowKernel? _gridRowKernel;
     private GraphKernelCompiler2.Avx2PointsKernel? _pointsKernel;
+    private GraphKernelCompiler2.Avx2PlanarPointsKernel? _planarPointsKernel;
+    private GraphKernelCompiler2.Avx2Brick64Kernel? _brick64Kernel;
+    private GraphKernelCompiler2.Avx2IntervalBrick64Kernel? _intervalBrick64Kernel;
     private ColumnHoistPlan? _hoistPlan;
 
     private sealed class ColumnHoistPlan
@@ -37,11 +40,25 @@ public sealed partial class CompiledGraph2
     /// <summary>True when 3D grid fills automatically hoist Y-invariant 2D noise subgraphs out of the Y loop.</summary>
     public bool UsesColumnHoisting => _hoistPlan is not null;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryGetColumnHoistPlan(out CompiledGraph2 columnGraph, out CompiledGraph2 voxelGraph)
+    {
+        if (_hoistPlan is { } plan)
+        {
+            columnGraph = plan.ColumnGraph;
+            voxelGraph = plan.VoxelGraph;
+            return true;
+        }
+        columnGraph = null!;
+        voxelGraph = null!;
+        return false;
+    }
+
     partial void InitializeCompiledKernelsAndHoistPlan(bool buildHoistPlan)
     {
         if (GraphKernelCompiler2.CanCompile(this))
         {
-            (_gridRowKernel, _pointsKernel) = GraphKernelCompiler2.CompileBoth(this);
+            (_gridRowKernel, _pointsKernel, _planarPointsKernel, _brick64Kernel, _intervalBrick64Kernel) = GraphKernelCompiler2.CompileAll(this);
         }
 
         if (buildHoistPlan && InputCount <= 3)

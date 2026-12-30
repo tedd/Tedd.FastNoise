@@ -398,6 +398,10 @@ internal static class GraphOptimizer2
         (cur, outs) = FoldNoiseAmplitudesPass(cur, outs);
         (cur, outs) = SimplifyPass(cur, outs);
 
+        // Step 2b: Short-circuit comparisons on sums of squares (a*a + b*b < c -> (a*a < c) && (a*a + b*b < c))
+        // so expensive second noise terms (e.g. caveB) are skipped whenever a*a already decides the predicate.
+        (cur, outs) = ShortCircuitSumOfSquaresPass(cur, outs);
+
         // Step 3: Fuse a*b + c and a - b*k into single-instruction MultiplyAdd (FMA).
         (cur, outs) = FuseMultiplyAddPass(cur, outs);
 
@@ -578,6 +582,144 @@ internal static class GraphOptimizer2
                 int nnc = nn.C >= 0 ? Visit(nn.C) : -1;
                 var spec = nn.Noise!.Value with { AmplitudeScale = -nn.Noise.Value.AmplitudeScale };
                 return map[id] = b.Noise(nn.Op, nna, nnb, nnc, in spec);
+            }
+
+            int na = n.A >= 0 ? Visit(n.A) : -1;
+            int nb = n.B >= 0 ? Visit(n.B) : -1;
+            int nc = n.C >= 0 ? Visit(n.C) : -1;
+            return map[id] = b.Emit(n.Op, na, nb, nc, n.Constant, n.InputIndex, n.Noise);
+        }
+
+        int[] newOuts = new int[srcOuts.Length];
+        for (int i = 0; i < srcOuts.Length; i++)
+            newOuts[i] = Visit(srcOuts[i]);
+
+        return Extract(b, newOuts);
+    }
+
+    private static (OptNode[] Nodes, int[] Outputs) ShortCircuitSumOfSquaresPass(OptNode[] src, int[] srcOuts)
+    {
+        int len = src.Length;
+        int[] refs = CountReachableUses(src, srcOuts);
+
+        // Track provably finite subtrees (noise + constants + bounded ops) and noise cost so we only
+        // insert short-circuit guards when b*b >= 0 is guaranteed finite and skipping b saves real noise work.
+        var isFinite = new bool[len];
+        var noiseCost = new int[len];
+        for (int i = 0; i < len; i++)
+        {
+            var n = src[i];
+            int cA = n.A >= 0 ? noiseCost[n.A] : 0;
+            int cB = n.B >= 0 ? noiseCost[n.B] : 0;
+            int cC = n.C >= 0 ? noiseCost[n.C] : 0;
+            noiseCost[i] = n.Op switch
+            {
+                GraphOp2.Noise3D => 100 * Math.Max(1, n.Noise!.Value.ActiveOctaves) + cA + cB + cC,
+                GraphOp2.Noise2D => 40 * Math.Max(1, n.Noise!.Value.ActiveOctaves) + cA + cB + cC,
+                _ => cA + cB + cC
+            };
+
+            isFinite[i] = n.Op switch
+            {
+                GraphOp2.Constant => float.IsFinite(n.Constant),
+                GraphOp2.Noise2D or GraphOp2.Noise3D => true,
+                GraphOp2.Negate or GraphOp2.Abs or GraphOp2.Floor or GraphOp2.Sqrt or GraphOp2.Not => isFinite[n.A],
+                GraphOp2.Min or GraphOp2.Max or GraphOp2.LessThan or GraphOp2.LessThanOrEqual
+                    or GraphOp2.GreaterThan or GraphOp2.GreaterThanOrEqual or GraphOp2.And or GraphOp2.Or =>
+                    isFinite[n.A] && isFinite[n.B],
+                GraphOp2.Select => isFinite[n.B] && isFinite[n.C],
+                _ => false
+            };
+        }
+
+        static bool IsSquare(OptNode[] nodes, int id, out int baseId)
+        {
+            var n = nodes[id];
+            if (n.Op == GraphOp2.Multiply && n.A == n.B && n.A >= 0)
+            {
+                baseId = n.A;
+                return true;
+            }
+            baseId = -1;
+            return false;
+        }
+
+        var b = new DagBuilder();
+        var map = new int[len];
+        Array.Fill(map, -1);
+
+        int Visit(int id)
+        {
+            if (map[id] >= 0) return map[id];
+            var n = src[id];
+
+            if (n.Op is GraphOp2.LessThan or GraphOp2.LessThanOrEqual or GraphOp2.GreaterThan or GraphOp2.GreaterThanOrEqual)
+            {
+                // Match either (a*a + b*b) <op> thresh or thresh <op> (a*a + b*b).
+                bool sumOnLeft = false;
+                int sumId = -1, threshId = -1;
+                if (src[n.A].Op == GraphOp2.Add && refs[n.A] == 1 && IsSquare(src, src[n.A].A, out int la) && IsSquare(src, src[n.A].B, out int lb))
+                {
+                    sumOnLeft = true;
+                    sumId = n.A;
+                    threshId = n.B;
+                }
+                else if (src[n.B].Op == GraphOp2.Add && refs[n.B] == 1 && IsSquare(src, src[n.B].A, out la) && IsSquare(src, src[n.B].B, out lb))
+                {
+                    sumOnLeft = false;
+                    sumId = n.B;
+                    threshId = n.A;
+                }
+                else
+                {
+                    la = lb = -1;
+                }
+
+                if (sumId >= 0 && la != lb)
+                {
+                    // Pick the guarded first term (firstBase) and the skippable second term (skipBase).
+                    // We can skip skipBase iff skipBase is provably finite (so skipBase^2 >= 0) and has noise work.
+                    bool canSkipB = isFinite[lb] && noiseCost[lb] > 0;
+                    bool canSkipA = isFinite[la] && noiseCost[la] > 0;
+
+                    int firstBase = -1, skipBase = -1;
+                    if (canSkipB && (!canSkipA || noiseCost[la] <= noiseCost[lb]))
+                    {
+                        firstBase = la;
+                        skipBase = lb;
+                    }
+                    else if (canSkipA)
+                    {
+                        firstBase = lb;
+                        skipBase = la;
+                    }
+
+                    if (firstBase >= 0)
+                    {
+                        int vFirst = Visit(firstBase);
+                        int vSkip = Visit(skipBase);
+                        int vThresh = Visit(threshId);
+
+                        int aa = b.Emit(GraphOp2.Multiply, vFirst, vFirst);
+                        int bb = b.Emit(GraphOp2.Multiply, vSkip, vSkip);
+                        int sum = b.Emit(GraphOp2.Add, aa, bb);
+
+                        // sum < c  or sum <= c (equivalently c > sum or c >= sum): And(aa < c, sum < c)
+                        // sum > c  or sum >= c (equivalently c < sum or c <= sum): Or(aa > c, sum > c)
+                        bool isUpperBound = sumOnLeft
+                            ? (n.Op is GraphOp2.LessThan or GraphOp2.LessThanOrEqual)
+                            : (n.Op is GraphOp2.GreaterThan or GraphOp2.GreaterThanOrEqual);
+
+                        int guardCmp = sumOnLeft
+                            ? b.Emit(n.Op, aa, vThresh)
+                            : b.Emit(n.Op, vThresh, aa);
+                        int fullCmp = sumOnLeft
+                            ? b.Emit(n.Op, sum, vThresh)
+                            : b.Emit(n.Op, vThresh, sum);
+
+                        return map[id] = b.Emit(isUpperBound ? GraphOp2.And : GraphOp2.Or, guardCmp, fullCmp);
+                    }
+                }
             }
 
             int na = n.A >= 0 ? Visit(n.A) : -1;

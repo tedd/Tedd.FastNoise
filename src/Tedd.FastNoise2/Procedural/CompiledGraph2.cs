@@ -1273,7 +1273,19 @@ public sealed partial class CompiledGraph2
         internal bool HasCompiledPointsKernel
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Graph._pointsKernel is not null;
+            get => Graph._planarPointsKernel is not null || Graph._pointsKernel is not null;
+        }
+
+        internal bool HasCompiledBrick64Kernel
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Graph._brick64Kernel is not null;
+        }
+
+        internal bool HasCompiledIntervalBrick64Kernel
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Graph._intervalBrick64Kernel is not null;
         }
 
         internal bool HasCompiledGridRowKernel
@@ -1283,11 +1295,41 @@ public sealed partial class CompiledGraph2
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal unsafe void EvaluateCompiledBrick64Avx2(
+            float bx0, float by0, float bz0, float vStep, float** extraCol16Ptrs, float* out64)
+        {
+            fixed (GraphOctaveTemplate* pTemplates = Graph._octaves)
+            fixed (OctaveOrigin* pOrigins = Origins)
+            {
+                Graph._brick64Kernel!(pTemplates, pOrigins, OriginXf, OriginYf, OriginZf, bx0, by0, bz0, vStep, extraCol16Ptrs, out64);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal unsafe void EvaluateCompiledIntervalBrick64Avx2(
+            float bx0, float by0, float bz0, float childStep, float extent,
+            float** extraColMin16Ptrs, float** extraColMax16Ptrs,
+            float* outLo64, float* outHi64)
+        {
+            fixed (GraphOctaveTemplate* pTemplates = Graph._octaves)
+            fixed (OctaveOrigin* pOrigins = Origins)
+            {
+                Graph._intervalBrick64Kernel!(
+                    pTemplates, pOrigins, OriginXf, OriginYf, OriginZf,
+                    bx0, by0, bz0, childStep, extent,
+                    extraColMin16Ptrs, extraColMax16Ptrs, outLo64, outHi64);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal unsafe void EvaluateCompiledPointsAvx2(float** planarInPtrs, float* singleOutPtr, int vectorCount)
         {
             fixed (OctaveOrigin* pOrigins = Origins)
             {
-                Graph._pointsKernel!(pOrigins, OriginXf, OriginYf, OriginZf, planarInPtrs, null, null, singleOutPtr, vectorCount);
+                if (Graph._planarPointsKernel is { } planarKernel)
+                    planarKernel(pOrigins, OriginXf, OriginYf, OriginZf, planarInPtrs, singleOutPtr, vectorCount);
+                else
+                    Graph._pointsKernel!(pOrigins, OriginXf, OriginYf, OriginZf, planarInPtrs, null, null, singleOutPtr, vectorCount);
             }
         }
 
