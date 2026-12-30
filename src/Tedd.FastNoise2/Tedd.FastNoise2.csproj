@@ -30,7 +30,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj" SetConfiguration="Configuration=$(Configuration)" Condition="'$(UseVoxtreePackage)' != 'true' and Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
-    <PackageReference Include="Tedd.Voxtree" Version="3.3.0" Condition="'$(UseVoxtreePackage)' == 'true' or !Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
+    <PackageReference Include="Tedd.Voxtree" Version="3.5.0" Condition="'$(UseVoxtreePackage)' == 'true' or !Exists('..\..\..\Tedd.Voxtree\src\Tedd.Voxtree\Tedd.Voxtree.csproj')" />
   </ItemGroup>
 
   <ItemGroup>
