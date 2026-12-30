@@ -25,6 +25,7 @@
     </a>
     <nav aria-label="Primary navigation">
       <a href="#fastnoise2">FastNoise2</a>
+      <a href="#compare">v2 vs v1</a>
       <a href="#algorithms">Algorithms</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#gpu">GPU terrain</a>
@@ -63,7 +64,7 @@
 
     <section class="proof-strip" aria-label="Implementation summary">
       <p><strong>3,311 FPS GPU</strong><span>FastNoise2 1080p full 512-chunk scene (0.302 ms RTX 4090)</span></p>
-      <p><strong>68,230 chunks/s</strong><span>Wave-batched GPU Tree64 LOD 0 generation (17.9 GVoxels/s)</span></p>
+      <p><strong>131k chunks/s</strong><span>Wave-batched GPU Tree64 LOD 0 (0.489 ms / 34.3 GVox/s; 221k/s mixed)</span></p>
       <p><strong>6 v1 kernels</strong><span>Bit-exact across scalar, SIMD, parallel, x86, and ARM</span></p>
       <p><strong>Pure FP32 GPU</strong><span>Planetary precision to ~1e-4 without shaderFloat64</span></p>
     </section>
@@ -90,8 +91,8 @@
         </article>
         <article class="fn2-kpi">
           <span>GPU Tree64 generation</span>
-          <strong>68,230 chunks/s</strong>
-          <p><code>0.938 ms</code> GPU wave-batched 64×<code>64³</code> compacted chunks (<strong>17.9 GVoxels/s</strong>, <code>0 B/op</code>)</p>
+          <strong>131k chunks/s</strong>
+          <p><code>0.490 ms</code> GPU wave-batched 64×<code>64³</code> Format V2 chunks (<strong>34.3 GVoxels/s</strong>; <code>221k/s</code> 2-layer slice, <code>0 B/op</code>)</p>
         </article>
         <article class="fn2-kpi">
           <span>EventPipe allocations</span>
@@ -169,10 +170,10 @@
             </tr>
             <tr>
               <td><code>gpu.full_scene.generate_64chunks</code> (LOD 0 + collapse/compact)</td>
-              <td>3.223 ms (161.9 KB/op)</td>
-              <td><strong>3.065 ms (0.05 B/op)</strong></td>
-              <td><strong>0.938 ms GPU (68,230 chunks/s)</strong></td>
-              <td><span class="status yes">~2.8× smaller</span> · −18.1% CPU</td>
+              <td>3.223 ms wall · 0.938 ms v2.0 GPU</td>
+              <td><strong>1.717–1.887 ms wall (0 B/op)</strong></td>
+              <td><strong>0.490 ms V2 / 0.488 ms V1 GPU (131k chunks/s · 34.3 GVox/s)</strong></td>
+              <td><span class="status yes">1.91× GPU</span> vs v2.0 · ~2.8× smaller trees</td>
             </tr>
           </tbody>
         </table>
@@ -181,30 +182,34 @@
       <div class="fn2-cpu-grid reveal">
         <div class="table-shell" role="region" aria-label="FastNoise2 CPU top-down Tree64 compilation benchmarks" tabindex="0">
           <table>
-            <thead><tr><th>CPU Top-Down 64³ Tree64 (Terrain + Overhangs + 3D Caves)</th><th>Median</th><th>vs v1</th><th>Encoded Size</th></tr></thead>
+            <thead><tr><th>CPU Top-Down 64³ Tree64 (Terrain + Overhangs + 3D Caves)</th><th>Median</th><th>vs v1 Octree</th><th>Encoded Size</th></tr></thead>
             <tbody>
-              <tr><td><code>Tedd.FastNoise</code> v1 dense arrays → <code>Octree&lt;ushort&gt;</code></td><td>3.696 ms</td><td>1.0×</td><td>55,854 B</td></tr>
-              <tr><td><code>FastNoise2</code> Top-Down → <code>Tree64</code> (LOD 0 / 1³)</td><td><strong>3.463 ms</strong></td><td>1.1×</td><td>127,508 B (GPU-aligned)</td></tr>
-              <tr><td><code>FastNoise2</code> Top-Down → <code>Tree64</code> (LOD 2 / 4³ distant)</td><td><strong>0.275 ms</strong></td><td><strong>13.4×</strong></td><td><strong>4,208 B</strong> (13.3× smaller)</td></tr>
-              <tr><td><code>FastNoise2</code> Top-Down → <code>Tree64</code> (Empty sky collapse)</td><td><strong>0.215 ms</strong></td><td><strong>17.2×</strong></td><td><strong>16 B</strong></td></tr>
+              <tr><td><code>Tedd.FastNoise</code> v1 parallel dense → <code>Octree&lt;ushort&gt;</code></td><td>3.250 ms</td><td>1.0×</td><td>62,954 B</td></tr>
+              <tr><td><code>Tedd.FastNoise</code> v1 parallel dense → <code>Tree64&lt;ushort&gt;</code></td><td>1.214 ms</td><td>2.7×</td><td>160,400 B</td></tr>
+              <tr><td><code>FastNoise2</code> <code>TryCompileTerrain</code> (LOD 0 / 1³, staged)</td><td><strong>0.987 ms</strong></td><td><strong>3.3×</strong></td><td>137,792 B (GPU-aligned)</td></tr>
+              <tr><td><code>FastNoise2</code> <code>TryCompileVolume</code> (LOD 0 / 1³, auto-hoisted)</td><td><strong>1.063 ms</strong></td><td><strong>3.1×</strong></td><td>137,792 B (GPU-aligned)</td></tr>
+              <tr><td><code>FastNoise2</code> Top-Down → <code>Tree64</code> (LOD 2 / 4³ distant)</td><td><strong>0.041 ms</strong></td><td><strong>79.5×</strong></td><td><strong>4,268 B</strong> (37.6× smaller vs dense)</td></tr>
+              <tr><td><code>FastNoise2</code> Top-Down → <code>Tree64</code> (Empty sky collapse)</td><td><strong>0.0023 ms</strong></td><td><strong>1,413×</strong></td><td><strong>16 B</strong></td></tr>
             </tbody>
           </table>
         </div>
 
         <div class="table-shell" role="region" aria-label="FastNoise2 CPU 3D volume fill benchmarks at planetary coordinates" tabindex="0">
           <table>
-            <thead><tr><th>CPU 3D Fill (16×256×16, fBm ×4 at X,Z = 5,000,100)</th><th>1-Core AVX2</th><th>32-Thread Parallel</th></tr></thead>
+            <thead><tr><th>CPU 3D Fill (16×256×16, fBm ×4 at X,Z = 5,000,100)</th><th>1-Core SIMD</th><th>32-Thread Parallel</th></tr></thead>
             <tbody>
-              <tr><td><code>Tedd.FastNoise</code> v1 (<code>OpenSimplex2</code>)</td><td>1.866 ms</td><td>0.762 ms</td></tr>
-              <tr><td><code>FastNoise2</code> <code>Gradient</code> (Rotated Octaves)</td><td><strong>1.219 ms</strong> (1.5×)</td><td><strong>0.236 ms</strong> (3.2×)</td></tr>
-              <tr><td><code>FastNoise2</code> <code>Gradient</code> (Axis-Aligned, plane-cached)</td><td><strong>0.458 ms</strong> (4.1×)</td><td><strong>0.147 ms</strong> (5.2×)</td></tr>
-              <tr><td><code>FastNoise2</code> <code>Value</code> (Plane-cached)</td><td><strong>0.292 ms</strong> (6.4×)</td><td><strong>0.061 ms</strong> (12.5×)</td></tr>
+              <tr><td><code>Tedd.FastNoise</code> v1 <code>OpenSimplex2</code> (FP32 world coords)</td><td>1.848 ms</td><td>0.150 ms</td></tr>
+              <tr><td><code>Tedd.FastNoise</code> v1 <code>Perlin</code> / <code>Value</code> (FP32 world coords)</td><td>0.442 / 0.241 ms</td><td>0.044 / 0.026 ms</td></tr>
+              <tr><td><code>FastNoise2</code> <code>Simplex</code> (double origin + FP32 local)</td><td><strong>1.683 ms</strong> (1.10×)</td><td>0.225 ms</td></tr>
+              <tr><td><code>FastNoise2</code> <code>Gradient</code> (Rotated, double origin)</td><td><strong>1.041 ms</strong></td><td>0.191 ms</td></tr>
+              <tr><td><code>FastNoise2</code> <code>Gradient</code> (Axis-Aligned, double origin)</td><td><strong>0.613 ms</strong></td><td>0.116 ms</td></tr>
+              <tr><td><code>FastNoise2</code> <code>Value</code> (Plane-cached, double origin)</td><td><strong>0.324 ms</strong></td><td>0.072 ms</td></tr>
             </tbody>
           </table>
         </div>
       </div>
 
-      <p class="benchmark-method fn2-method">Confirmatory GPU results used 10 interleaved fresh-process DotNetLab blocks on AMD Ryzen 9 5950X + NVIDIA GeForce RTX 4090 (.NET 10.0.16, Windows x64). Every GPU frame matched the CPU <code>Tree64&lt;ushort&gt;.Raycast</code> oracle on 576/576 sample rays (100.00%). <a href="fastnoise2-benchmarks.json">JSON data</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-29%20fastnoise2-gpu-renderer">Full methodology &amp; pass notes</a>.</p>
+      <p class="benchmark-method fn2-method">Raytracer confirmatory results used 10 interleaved fresh-process DotNetLab blocks on AMD Ryzen 9 5950X + NVIDIA GeForce RTX 4090 (.NET 10.0.16, Windows x64, 576/576 CPU oracle RGBA match). Tree64 generation and v2 vs v1 benchmarks were measured on commit <code>208a2b4</code> with Tier-1 PGO warmup and locked P0 Vulkan hardware timestamps. <a href="fastnoise2-benchmarks.json">JSON data</a> · <a href="#compare">Full FastNoise2 vs FastNoise comparison</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-29%20fastnoise2-gpu-renderer">Pass notes</a>.</p>
 
       <div class="composition-notes reveal">
         <p><strong>Zero-local-memory 3-level DDA</strong><span><code>VulkanTree64SceneRenderer</code> and <code>VulkanTree64RayTracer</code> traverse 64³ trees completely in GPU registers via nested 4×4×4 loops—zero stack spills.</span></p>
@@ -233,6 +238,157 @@ producer.RecordBatch(commandBuffer, chunkBindings, chunkRequests, maxLevels: <sp
 <span class="kw">using var</span> renderer = <span class="kw">new</span> <span class="type">VulkanTree64SceneRenderer</span>(vk, device);
 renderer.RecordRenderCamera(commandBuffer, sceneBinding, width: <span class="num">1920</span>, height: <span class="num">1080</span>,
     gridX: <span class="num">16</span>, gridY: <span class="num">2</span>, gridZ: <span class="num">16</span>, chunkLevels: <span class="num">6</span>, <span class="kw">in</span> camera);</code></pre>
+    </section>
+
+    <section class="compare section-shell" id="compare">
+      <div class="section-intro reveal">
+        <div>
+          <p class="eyebrow">Head-to-head · FastNoise2 vs FastNoise (v1)</p>
+          <h2>FastNoise2 vs FastNoise.<br>Measured side by side.</h2>
+        </div>
+        <p>Same machine, same process, interleaved AB/BA observations with <code>Lod = Disabled</code> for raw noise parity. Use this comparison to pick the right engine: <strong>v1</strong> excels at standalone bit-exact CPU fills; <strong>FastNoise2</strong> dominates compiled procedural graphs, top-down sparse <code>Tree64</code> compilation, planetary coordinates, and Vulkan GPU compute.</p>
+      </div>
+
+      <div class="fn2-kpi-strip cmp-kpi-strip reveal" aria-label="FastNoise2 vs FastNoise headline comparison">
+        <article class="fn2-kpi">
+          <span>Compiled 3D graph · 64³</span>
+          <strong>4.93× faster</strong>
+          <p>CPU 1T SIMD <code>24.05 → 4.88 ms</code> · 32T <code>1.15 → 0.48 ms</code> (<strong>2.38×</strong>) · GPU <strong>4.65 µs/chunk</strong> (<strong>247×</strong> vs v1 32T)</p>
+        </article>
+        <article class="fn2-kpi">
+          <span>64³ sparse Tree64 · CPU</span>
+          <strong>3.3× – 1,413×</strong>
+          <p><code>0.987 ms</code> LOD 0 (<code>3.3×</code> vs v1 Octree), <code>0.041 ms</code> LOD 2 (<strong>79.5×</strong>), <code>2.3 µs</code> sky (<strong>1,413×</strong>)</p>
+        </article>
+        <article class="fn2-kpi">
+          <span>Vulkan GPU 3D noise · 64³</span>
+          <strong>1,107× – 2,316×</strong>
+          <p><code>8.7–9.2 µs</code> baked Simplex &amp; Gradient (<code>30 GVox/s</code>) vs <code>10.1–20.2 ms</code> v1 table shader; Value tied (<code>8.2</code> vs <code>7.2 µs</code>)</p>
+        </article>
+        <article class="fn2-kpi">
+          <span>Raw standalone CPU grids</span>
+          <strong>Workload split</strong>
+          <p>FastNoise2 wins 2D/3D <code>Simplex</code> SIMD (<strong>1.11×–1.91×</strong>) &amp; <code>Cellular</code> scalar (<strong>1.7×–2.4×</strong>); v1 wins standalone 32T fills via L3 <code>NoiseWorkPool</code></p>
+        </article>
+      </div>
+
+      <div class="benchmark-controls cmp-controls reveal">
+        <label for="cmp-shape">Field
+          <select id="cmp-shape">
+            <option value="2D 256×256">2D · 256 × 256 (65,536)</option>
+            <option value="3D 16×256×16" selected>3D · 16 × 256 × 16 (65,536)</option>
+          </select>
+        </label>
+        <label for="cmp-fractal">Signal
+          <select id="cmp-fractal">
+            <option value="Single">Single octave</option>
+            <option value="fBm ×4" selected>fBm · four octaves</option>
+          </select>
+        </label>
+        <label for="cmp-access">Access path
+          <select id="cmp-access">
+            <option value="SIMD fill" selected>SIMD fill (1-core AVX2)</option>
+            <option value="Parallel fill">Parallel fill (32 threads)</option>
+            <option value="Scalar fill">Scalar fill</option>
+            <option value="Point loop">Point loop (GetNoise)</option>
+          </select>
+        </label>
+        <div class="cmp-legend" aria-label="Chart color legend">
+          <span><i class="swatch v1"></i>Tedd.FastNoise (v1)</span>
+          <span><i class="swatch v2"></i>Tedd.FastNoise2 (v2)</span>
+        </div>
+      </div>
+
+      <div id="cmp-grid-cards" class="benchmark-grid cmp-grid" aria-live="polite">
+        <p>FastNoise2 vs FastNoise charts require JavaScript.</p>
+      </div>
+
+      <div class="benchmark-table-wrap table-shell reveal" role="region" aria-label="FastNoise2 vs FastNoise raw CPU grid table" tabindex="0">
+        <table id="cmp-grid-table">
+          <thead>
+            <tr>
+              <th>Matched Noise Family</th>
+              <th>v1 Kernel</th>
+              <th>v1 Median (p10–p90)</th>
+              <th>v2 Kernel</th>
+              <th>v2 Median (p10–p90)</th>
+              <th>Ratio (v1 / v2)</th>
+            </tr>
+          </thead>
+          <tbody><tr><td colspan="6">Comparison table requires JavaScript.</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="fn2-bench-panel cmp-pipeline-panel reveal">
+        <div class="fn2-panel-head">
+          <div>
+            <p class="eyebrow">End-to-end 64³ voxel chunk (262,144 voxels · hills + ridges + overhangs + 3D caves)</p>
+            <h3>From 24.05 ms v1 CPU graph to 0.00465 ms/chunk GPU</h3>
+          </div>
+          <label class="fn2-scale-toggle">
+            Scale
+            <select id="cmp-pipeline-scale">
+              <option value="log" selected>Logarithmic (shows µs GPU &amp; O(1) sky)</option>
+              <option value="linear">Linear (shows raw wall-clock drop)</option>
+            </select>
+          </label>
+        </div>
+        <div id="cmp-pipeline-bars" class="fn2-progression" aria-live="polite">
+          <p>Pipeline comparison chart requires JavaScript.</p>
+        </div>
+      </div>
+
+      <div class="cmp-split-tables reveal">
+        <div class="table-shell" role="region" aria-label="Vulkan GPU 3D noise comparison v1 vs FastNoise2" tabindex="0">
+          <table id="cmp-gpu-fields-table">
+            <thead>
+              <tr>
+                <th>RTX 4090 Vulkan GPU · 64³ fBm ×4 (AB/BA)</th>
+                <th>v1 GPU</th>
+                <th>v2 Dynamic</th>
+                <th>v2 Baked Graph</th>
+                <th>Speedup</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Simplex 3D (<code>OpenSimplex2</code> vs <code>Simplex</code>)</td><td>10,138 µs</td><td>11.3 µs</td><td><strong>9.2 µs</strong> (28.5 GVox/s)</td><td><span class="status yes">1,107×</span></td></tr>
+              <tr><td>Gradient 3D Axis-Aligned (<code>Perlin</code> vs <code>Gradient</code>)</td><td>20,179 µs</td><td>10.9 µs</td><td><strong>8.8 µs</strong> (29.8 GVox/s)</td><td><span class="status yes">2,294×</span></td></tr>
+              <tr><td>Gradient 3D Rotated (<code>Perlin</code> vs <code>Gradient</code>)</td><td>20,247 µs</td><td>11.3 µs</td><td><strong>8.7 µs</strong> (30.1 GVox/s)</td><td><span class="status yes">2,316×</span></td></tr>
+              <tr><td>Value 3D (<code>Value</code> vs <code>Value</code>)</td><td><strong>7.2 µs</strong></td><td>10.2 µs</td><td>8.2 µs (32.0 GVox/s)</td><td><span class="status no">0.88×</span> (tied ±1 µs)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-shell" role="region" aria-label="RTX 4090 wave-batched GPU Tree64 and Graph batch throughput" tabindex="0">
+          <table id="cmp-gpu-batch-table">
+            <thead>
+              <tr>
+                <th>RTX 4090 Wave-Batched 64×64³ Generation</th>
+                <th>Batch GPU</th>
+                <th>Per Chunk</th>
+                <th>Throughput</th>
+                <th>Avg Size</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>VulkanGraphProducer2</code> (dense hoisted terrain+caves)</td><td><strong>0.298 ms</strong></td><td>4.65 µs</td><td><strong>215k chunks/s</strong> (56.4 GVox/s)</td><td>1,048 KB</td></tr>
+              <tr><td><code>VulkanTree64Producer</code> Format V2 (64× Surface LOD 0)</td><td><strong>0.490 ms</strong></td><td>7.65 µs</td><td><strong>131k chunks/s</strong> (34.3 GVox/s)</td><td>130.8 KB</td></tr>
+              <tr><td><code>VulkanTree64Producer</code> Format V1 (64× Surface LOD 0)</td><td><strong>0.488 ms</strong></td><td>7.63 µs</td><td><strong>131k chunks/s</strong> (34.4 GVox/s)</td><td>140.1 KB</td></tr>
+              <tr><td><code>VulkanTree64Producer</code> Format V2 (64× 2-Layer Scene)</td><td><strong>0.290 ms</strong></td><td>4.53 µs</td><td><strong>221k chunks/s</strong> (57.9 GVox/s)</td><td>65.5 KB</td></tr>
+              <tr><td><code>VulkanTree64Producer</code> Format V2 (64× Distant LOD 2)</td><td><strong>0.110 ms</strong></td><td>1.72 µs</td><td><strong>581k chunks/s</strong> (152.2 GVox/s)</td><td>4.8 KB</td></tr>
+              <tr><td><code>VulkanTree64Producer</code> Format V2 (64× Empty Sky)</td><td><strong>0.091 ms</strong></td><td>1.42 µs</td><td><strong>703k chunks/s</strong> (184.4 GVox/s)</td><td>32 B</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="composition-notes cmp-notes reveal">
+        <p><strong>Why GPU Simplex &amp; Gradient are 1,100×–2,300× faster in v2</strong><span><code>Tedd.FastNoise.Gpu</code> (v1) embeds a 768-float <code>gradients3[]</code> table compiled at <code>-O0</code> with <code>NoContraction</code> to match CPU rounding, causing per-thread local-memory stalls on RTX 4090 (Value has no table, so both run in 7–8 µs). <code>FastNoise2.Gpu</code> uses table-free sign-bit gradients and <code>-O3</code> FMA.</span></p>
+        <p><strong>Why v1 still wins raw multi-core CPU grids</strong><span>v1's Round 2 optimization pass added an L3-CCD-confined <code>NoiseWorkPool</code> and 3D Y-band Z-slab caching for standalone <code>NoiseGenerator.Fill</code>, whereas <code>FastNoiseGenerator2.Fill</code> uses standard <code>Parallel.For</code> while focusing its deepest optimization on compiled hoisted graphs and <code>Tree64</code>.</span></p>
+        <p><strong>Why FastNoise2 dominates real terrain pipelines</strong><span>Compiled 2D-in-3D column hoisting, zero-spill AVX2 IL kernels, interval-pruned top-down <code>Tree64</code> compilation (zero dense buffer), double-origin pure-FP32 planetary precision, and wave-batched Vulkan compute eliminate wasted air/underground voxel work altogether.</span></p>
+      </div>
+
+      <p class="benchmark-method cmp-method"><span id="cmp-machine">Measured on commit <code>208a2b4</code> (AMD Ryzen 9 5950X 16C/32T + NVIDIA GeForce RTX 4090, .NET 10.0.16, High priority, Tier-1 PGO warmed, 15 interleaved AB/BA CPU pairs; 20 P0-locked single-submit 4-timestamp AB/BA GPU blocks).</span> <a href="fastnoise2-benchmarks.json">Full v2 vs v1 JSON dataset</a>.</p>
     </section>
 
     <section class="contract section-shell" id="api">

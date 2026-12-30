@@ -412,21 +412,28 @@ verified `576/576` (`100.00%`) against an independent CPU `Tree64<ushort>.Raycas
 | **`gpu.full_scene.render_1080p`** *(512 chunks, `1920×1080`)* | `165.64 ms` (`6.04 FPS`) | **`0.513 ms` (`1,950 FPS`)** | `0.328 ms` wall · **`0.302 ms` GPU (`3,311 FPS`)** | **`323×` mean** (`345×` geo) |
 | **`gpu.full_scene.render_4k`** *(512 chunks, `3840×2160`)* | `726.65 ms` (`1.38 FPS`) | **`1.176 ms` (`850 FPS`)** | **`0.858 ms` wall (`1,166 FPS`)** | **`618×` mean** (`629×` geo) |
 | **`gpu.single_chunk.raytrace_1080p`** *(`64³`, `2.07M` rays)* | `0.418 ms` (`2,392 FPS`) | **`0.211 ms` (`4,729 FPS`)** | **`0.108 ms` GPU** | **`1.98×`** |
-| **`gpu.full_scene.generate_64chunks`** *(LOD 0 + collapse/compact)* | `3.223 ms` (`161.9 KB/op`) | **`3.065 ms` (`0.05 B/op`)** | **`0.938 ms` GPU (`68,230 chunks/s`, `17.9 GVoxels/s`)** | **`~2.8×` smaller trees** · `-18.1%` CPU |
+| **`gpu.full_scene.generate_64chunks`** *(LOD 0 + collapse/compact)* | `3.223 ms` wall · `0.938 ms` v2.0 GPU | **`1.72–1.89 ms` wall (`0 B/op`)** | **`0.490 ms` V2 / `0.488 ms` V1 GPU (`131k chunks/s`, `34.3 GVoxels/s`; `0.290 ms` / `221k chunks/s` 2-layer slice)** | **`1.91×` GPU** vs v2.0 · `~2.8×` smaller trees |
 
 - **Directional Sun Shadows (`Flags = 1`, 1080p full scene):** `0.457 ms` GPU (`2,189 FPS`) on benchmark frame 0, `0.446 ms` GPU (`2,240 FPS`) on orbit frame 96.
 - **EventPipe Allocations & GC:** `103.58 MB → 0.60 MB` sampled allocations (`-99.51%`), `6 → 0` GC cycles, max GC pause `10.13 ms → 0.527 ms` (`-94.8%`).
 
-### CPU `FastNoise2` Top-Down Sparse `Tree64<ushort>` & 3D Volume Throughput (Ryzen 9 5950X, 32 Threads)
+### FastNoise2 vs FastNoise (v1) — Head-to-Head Summary (`208a2b4`, Ryzen 9 5950X + RTX 4090)
 
-| Workload | Baseline (`Tedd.FastNoise` v1) | `Tedd.FastNoise2` | Speedup |
+Interactive side-by-side charts and full 80-case matrix live at [tedd.no/Tedd.FastNoise/#compare](https://tedd.no/Tedd.FastNoise/#compare):
+
+| Workload | `Tedd.FastNoise` (v1) | `Tedd.FastNoise2` (v2) | Speedup (v1 / v2) |
 | --- | ---: | ---: | ---: |
-| Top-down `64³` Terrain + Overhangs + 3D Caves (LOD 0 / `1³`) | `3.696 ms` *(dense → Octree)* | **`3.463 ms`** *(zero dense buffer)* | **`1.1×`** |
-| Top-down `64³` Terrain + Overhangs + 3D Caves (LOD 2 / `4³`) | `3.696 ms` (`55,854 B`) | **`0.275 ms` (`4,208 B`)** | **`13.4×`** (`13.3×` smaller) |
-| Top-down `64³` Empty sky chunk (`O(1)` root collapse) | `3.696 ms` | **`0.215 ms` (`16 B`)** | **`17.2×`** |
-| 3D `16×256×16` fBm ×4 at `X, Z = 5,000,100` (`Gradient` rotated, 32T) | `0.762 ms` (`OpenSimplex2`) | **`0.236 ms`** (`1.219 ms` 1T) | **`3.2×`** |
-| 3D `16×256×16` fBm ×4 at `X, Z = 5,000,100` (`Gradient` axis-aligned, 32T) | `0.762 ms` (`OpenSimplex2`) | **`0.147 ms`** (`0.458 ms` 1T) | **`5.2×`** |
-| 3D `16×256×16` fBm ×4 at `X, Z = 5,000,100` (`Value`, 32T) | `0.762 ms` (`OpenSimplex2`) | **`0.061 ms`** (`0.292 ms` 1T) | **`12.5×`** |
+| **CPU Compiled 3D Terrain+Cave Graph** (`64³`, 1T SIMD) | `24.050 ms` | **`4.875 ms`** *(auto-hoisted AVX2 IL)* | **`4.93×`** |
+| **CPU Compiled 3D Terrain+Cave Graph** (`64³`, 32T Parallel) | `1.151 ms` | **`0.484 ms`** *(auto-hoisted AVX2 IL)* | **`2.38×`** |
+| **GPU Compiled 3D Terrain+Cave Graph** (`64×64³`, RTX 4090) | *(requires `shaderFloat64`)* | **`0.298 ms` batch (`4.65 µs/chunk`, `56.4 GVox/s`)** | **`247×`** vs v1 32T CPU |
+| **CPU `64³` Sparse Voxel Tree** (LOD 0 / `1³`, Terrain+Caves) | `3.250 ms` *(Octree)* · `1.214 ms` *(dense Tree64)* | **`0.987 ms`** *(staged)* · **`1.063 ms`** *(volume)* | **`3.3×`** vs Octree · **`1.23×`** vs dense |
+| **CPU `64³` Sparse Voxel Tree** (LOD 2 / `4³` distant) | `3.250 ms` *(Octree)* · `1.214 ms` *(dense Tree64)* | **`0.041 ms`** (`4,268 B`, `37.6×` smaller) | **`79.5×`** vs Octree · **`29.7×`** vs dense |
+| **CPU `64³` Empty Sky Chunk** (`O(1)` root interval collapse) | `1.204 ms` *(dense → Tree64)* | **`0.0023 ms` (`2.3 µs`, `16 B`)** | **`1,413×`** vs Octree · **`523×`** vs dense |
+| **GPU `64×64³` Wave-Batched `Tree64`** (RTX 4090, Format V2) | *(CPU-only in v1)* | **`0.490 ms` LOD 0 (`7.65 µs/chunk`, `131k/s`)** · **`0.110 ms` LOD 2** · **`0.091 ms` sky** | **`425×`** per chunk vs v1 Octree |
+| **Vulkan GPU Raw 3D `Simplex` / `Gradient`** (`64³` fBm ×4) | `10,138 µs` (`OpenSimplex2`) · `20,179 µs` (`Perlin`) | **`9.2 µs`** (`Simplex`) · **`8.7–8.8 µs`** (`Gradient`, `30 GVox/s`) | **`1,107×` – `2,316×`** |
+| **Vulkan GPU Raw 3D `Value`** (`64³` fBm ×4) | **`7.2 µs`** | `8.2 µs` *(baked)* · `10.2 µs` *(dynamic)* | `0.88×` *(tied ±1 µs)* |
+| **Raw CPU 3D `Simplex` SIMD** (`16×256×16`, Single / fBm ×4) | `0.777 ms` / `1.609 ms` (`OpenSimplex2`) | **`0.407 ms` / `1.438 ms`** (`Simplex`) | **`1.91×` / `1.12×`** |
+| **Raw CPU Standalone 32T `Perlin`/`Value` Fill** (`16×256×16` fBm ×4) | **`0.047 ms` / `0.033 ms`** *(L3 `NoiseWorkPool`)* | `0.134 ms` / `0.086 ms` *(double-origin `Parallel.For`)* | v1 **`2.6×–2.8×`** faster |
 
 ---
 
