@@ -269,10 +269,10 @@ internal static class FastKernels2
     private const float G2 = 0.2113248654051871f; // (3 - sqrt(3)) / 6
     private const float SimplexScale2D = 70.148058f;
 
-    // 3D Tetrahedral Simplex skew/unskew
+    // 3D Tetrahedral Simplex skew/unskew (C^2 cubic falloff with exact r^2 = 0.5 tetrahedron altitude radius)
     private const float F3 = 1f / 3f;
     private const float G3 = 1f / 6f;
-    private const float SimplexScale3D = 28.0f;
+    private const float SimplexScale3D = 27.32f;
 
     // Zero-mean DC offsets for Ridged (1 - 2*|n| - Mean) and Billow (2*|n| - 1 + Mean)
     // so dropping/fading fine octaves at coarse tree LODs preserves exact average terrain height.
@@ -294,7 +294,7 @@ internal static class FastKernels2
     public static float HardMaxAmplitude3D(NoiseType2 type) => type switch
     {
         NoiseType2.Gradient => 1.7320509f, // exact global max = 1.5 * (2 / sqrt(3)) = sqrt(3)
-        NoiseType2.Simplex => 1.35f,
+        NoiseType2.Simplex => 1.30f,       // exact global worst-case max = 1.2506 for (0.5 - r^2)^3 * 27.32
         NoiseType2.Value => 1.0f,
         NoiseType2.Cellular => 1.0f,
         _ => 1.75f
@@ -316,10 +316,10 @@ internal static class FastKernels2
     public static float HardLipschitz3D(NoiseType2 type) => type switch
     {
         NoiseType2.Gradient => 6.6f,
-        NoiseType2.Simplex => 6.8f,
+        NoiseType2.Simplex => 7.6f,        // exact global worst-case ||grad||_2 = 7.509 for (0.5 - r^2)^3 * 27.32
         NoiseType2.Value => 5.3f,
         NoiseType2.Cellular => 2.75f,
-        _ => 7.0f
+        _ => 7.6f
     };
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1037,9 +1037,9 @@ internal static class FastKernels2
         where TF : struct
         where TI : struct
     {
-        TF a = TOps.Max(TOps.F(0f), TOps.Fnma(dz, dz, TOps.Fnma(dy, dy, TOps.Fnma(dx, dx, TOps.F(0.6f)))));
+        TF a = TOps.Max(TOps.F(0f), TOps.Fnma(dz, dz, TOps.Fnma(dy, dy, TOps.Fnma(dx, dx, TOps.F(0.5f)))));
         TF a2 = TOps.Mul(a, a);
-        return TOps.Mul(TOps.Mul(a2, a2), GradDot3<TOps, TF, TI>(seed, xp, yp, zp, dx, dy, dz));
+        return TOps.Mul(TOps.Mul(a2, a), GradDot3<TOps, TF, TI>(seed, xp, yp, zp, dx, dy, dz));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1131,16 +1131,15 @@ internal static class FastKernels2
         where TF : struct
         where TI : struct
     {
-        TF a = TOps.Max(TOps.F(0f), TOps.Fnma(qz, qz, TOps.Fnma(qy, qy, TOps.Fnma(qx, qx, TOps.F(0.6f)))));
+        TF a = TOps.Max(TOps.F(0f), TOps.Fnma(qz, qz, TOps.Fnma(qy, qy, TOps.Fnma(qx, qx, TOps.F(0.5f)))));
         TF a2 = TOps.Mul(a, a);
         TF a3 = TOps.Mul(a2, a);
-        TF a4 = TOps.Mul(a2, a2);
         GradVecAndDot3<TOps, TF, TI>(seed, xp, yp, zp, qx, qy, qz, out TF gx, out TF gy, out TF gz, out TF dot);
-        val = TOps.Fma(a4, dot, val);
-        TF k = TOps.Mul(TOps.F(-8f), TOps.Mul(a3, dot));
-        dx = TOps.Fma(a4, gx, TOps.Fma(k, qx, dx));
-        dy = TOps.Fma(a4, gy, TOps.Fma(k, qy, dy));
-        dz = TOps.Fma(a4, gz, TOps.Fma(k, qz, dz));
+        val = TOps.Fma(a3, dot, val);
+        TF k = TOps.Mul(TOps.F(-6f), TOps.Mul(a2, dot));
+        dx = TOps.Fma(a3, gx, TOps.Fma(k, qx, dx));
+        dy = TOps.Fma(a3, gy, TOps.Fma(k, qy, dy));
+        dz = TOps.Fma(a3, gz, TOps.Fma(k, qz, dz));
     }
 
     /// <summary>Exact seam-free 2x2x2 half-cell jittered 3D Cellular Worley distance field in <c>[-1, 1]</c> (8 cells instead of 27).</summary>

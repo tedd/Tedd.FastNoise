@@ -174,8 +174,11 @@ public sealed class FastNoiseGenerator2
         return count;
     }
 
+    /// <summary>Samples one 2D world point at full detail (<c>step = 0</c>). For LOD-scaled 2D sampling, call <see cref="GetNoise2D"/>.</summary>
+    public float GetNoise(double x, double y) => GetNoise2D(x, y, step: 0f);
+
     /// <summary>Samples one 2D world point at the given LOD step.</summary>
-    public float GetNoise(double x, double y, float step = 0f)
+    public float GetNoise2D(double x, double y, float step = 0f)
     {
         Span<OctaveFrame2D> frames = stackalloc OctaveFrame2D[16];
         int count = BuildFrames2D(x, y, step, frames);
@@ -184,7 +187,10 @@ public sealed class FastNoiseGenerator2
     }
 
     /// <summary>Samples one 3D world point at the given LOD step.</summary>
-    public float GetNoise(double x, double y, double z, float step = 0f)
+    public float GetNoise(double x, double y, double z, float step = 0f) => GetNoise3D(x, y, z, step);
+
+    /// <summary>Samples one 3D world point at the given LOD step.</summary>
+    public float GetNoise3D(double x, double y, double z, float step = 0f)
     {
         if (_erosionStrength > 0f)
             return GetNoiseWithDerivatives(x, y, z, step).Value;

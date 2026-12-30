@@ -29,7 +29,7 @@ internal static unsafe class Avx2Kernels2
     private const float G2 = 0.2113248654051871f;
     private const float SimplexScale2D = 70.148058f;
     private const float G3 = 1f / 6f;
-    private const float SimplexScale3D = 28.0f;
+    private const float SimplexScale3D = 27.32f;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Ramp(float start, float step) =>
@@ -436,9 +436,9 @@ internal static unsafe class Avx2Kernels2
         Vector256<float> dx, Vector256<float> dy, Vector256<float> dz)
     {
         Vector256<float> a = Avx.Max(Vector256<float>.Zero,
-            Fma.MultiplyAddNegated(dz, dz, Fma.MultiplyAddNegated(dy, dy, Fma.MultiplyAddNegated(dx, dx, Vector256.Create(0.6f)))));
+            Fma.MultiplyAddNegated(dz, dz, Fma.MultiplyAddNegated(dy, dy, Fma.MultiplyAddNegated(dx, dx, Vector256.Create(0.5f)))));
         Vector256<float> a2 = Avx.Multiply(a, a);
-        return Avx.Multiply(Avx.Multiply(a2, a2), GradDot3(seed, xp, yp, zp, dx, dy, dz));
+        return Avx.Multiply(Avx.Multiply(a2, a), GradDot3(seed, xp, yp, zp, dx, dy, dz));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -10,7 +10,7 @@ public enum NoiseType2 : byte
 {
     /// <summary>Table-free sign-bit cubic gradient noise (Perlin-style) with optional per-octave 3D orthogonal rotation.</summary>
     Gradient = 0,
-    /// <summary>Single-pass radial simplex-like gradient noise with FMA quartic falloffs and table-free sign-bit gradients.</summary>
+    /// <summary>Single-pass radial simplex gradient noise with C³ quartic (2D) / C² cubic (3D) <c>r² = 0.5</c> falloffs and table-free sign-bit gradients.</summary>
     Simplex = 1,
     /// <summary>Ultra-fast integer-hash trilinear value noise.</summary>
     Value = 2,

@@ -361,7 +361,6 @@ public sealed partial class CompiledGraph2
             NoiseType2.Value => 12.0f,
             _ => 0f
         };
-        float simplexFacePad = noiseType == NoiseType2.Simplex ? 1.5e-4f : 0f;
         bool canUseTaylor = erosionStrength <= 0f && noiseType != NoiseType2.Cellular;
         FloatInterval total = new(0f, 0f);
 
@@ -381,7 +380,7 @@ public sealed partial class CompiledGraph2
                 FastNoiseGenerator2.SampleSingleFrame3DWithDeriv<ScalarOps2, float, int>(
                     in f, noiseType, FractalType2.None, false, lcx, lcy, lcz,
                     out float cVal, out float wx, out float wy, out float wz);
-                float taylorSwing = (MathF.Abs(wx) + MathF.Abs(wy) + MathF.Abs(wz)) * halfSide + quadRem + simplexFacePad;
+                float taylorSwing = (MathF.Abs(wx) + MathF.Abs(wy) + MathF.Abs(wz)) * halfSide + quadRem;
                 float swing = MathF.Min(lipSwing, taylorSwing);
                 raw = new FloatInterval(MathF.Max(-hardAmp, cVal - swing), MathF.Min(hardAmp, cVal + swing));
             }
@@ -481,7 +480,6 @@ public sealed partial class CompiledGraph2
             NoiseType2.Value => 12.0f,
             _ => 0f
         };
-        float simplexFacePad = noiseType == NoiseType2.Simplex ? 1.5e-4f : 0f;
         bool canUseTaylor = erosionStrength <= 0f && noiseType != NoiseType2.Cellular;
         FloatInterval total = new(0f, 0f);
 
@@ -523,7 +521,7 @@ public sealed partial class CompiledGraph2
                 float wx = dlx * t.M00 + dly * t.M10 + dlz * t.M20;
                 float wy = dlx * t.M01 + dly * t.M11 + dlz * t.M21;
                 float wz = dlx * t.M02 + dly * t.M12 + dlz * t.M22;
-                float taylorSwing = MathF.Abs(wx) * hx + MathF.Abs(wy) * hy + MathF.Abs(wz) * hz + quadRem + simplexFacePad;
+                float taylorSwing = MathF.Abs(wx) * hx + MathF.Abs(wy) * hy + MathF.Abs(wz) * hz + quadRem;
                 float swing = MathF.Min(lipSwing, taylorSwing);
                 raw = new FloatInterval(MathF.Max(-hardAmp, cVal - swing), MathF.Min(hardAmp, cVal + swing));
             }

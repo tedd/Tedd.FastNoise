@@ -156,11 +156,17 @@ public sealed class NoiseStack2
 
     private CompiledNoiseStack2 Cached() => _compiled ??= Compile();
 
+    /// <summary>Samples one 2D world point at unit LOD spacing (<c>step = 1</c>). For custom LOD spacing, call <see cref="GetNoise2D"/>.</summary>
+    public float GetNoise(double x, double y) => Cached().GetNoise2D(x, y, step: 1f);
+
     /// <summary>Samples one 2D world point at LOD spacing <paramref name="step"/>.</summary>
-    public float GetNoise(double x, double y, float step = 1f) => Cached().GetNoise(x, y, step);
+    public float GetNoise2D(double x, double y, float step = 1f) => Cached().GetNoise2D(x, y, step);
 
     /// <summary>Samples one 3D world point at LOD spacing <paramref name="step"/>.</summary>
-    public float GetNoise(double x, double y, double z, float step = 1f) => Cached().GetNoise(x, y, z, step);
+    public float GetNoise(double x, double y, double z, float step = 1f) => Cached().GetNoise3D(x, y, z, step);
+
+    /// <summary>Samples one 3D world point at LOD spacing <paramref name="step"/>.</summary>
+    public float GetNoise3D(double x, double y, double z, float step = 1f) => Cached().GetNoise3D(x, y, z, step);
 
     /// <summary>Fills a 2D region using the compiled stack.</summary>
     public void Fill(Span<float> destination, in WorldRegion2D region, NoiseBackend2 backend = NoiseBackend2.Auto) =>
@@ -358,8 +364,11 @@ public sealed class CompiledNoiseStack2
         return g.Compile(acc);
     }
 
+    /// <summary>Samples one 2D world point at unit LOD spacing (<c>step = 1</c>). For custom LOD spacing, call <see cref="GetNoise2D"/>.</summary>
+    public float GetNoise(double x, double y) => GetNoise2D(x, y, step: 1f);
+
     /// <summary>Samples one 2D world point at LOD spacing <paramref name="step"/>.</summary>
-    public float GetNoise(double x, double y, float step = 1f)
+    public float GetNoise2D(double x, double y, float step = 1f)
     {
         Span<double> inp = stackalloc double[2] { x, y };
         Span<float> outp = stackalloc float[1];
@@ -368,7 +377,10 @@ public sealed class CompiledNoiseStack2
     }
 
     /// <summary>Samples one 3D world point at LOD spacing <paramref name="step"/>.</summary>
-    public float GetNoise(double x, double y, double z, float step = 1f)
+    public float GetNoise(double x, double y, double z, float step = 1f) => GetNoise3D(x, y, z, step);
+
+    /// <summary>Samples one 3D world point at LOD spacing <paramref name="step"/>.</summary>
+    public float GetNoise3D(double x, double y, double z, float step = 1f)
     {
         Span<double> inp = stackalloc double[3] { x, y, z };
         Span<float> outp = stackalloc float[1];
