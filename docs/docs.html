@@ -1,0 +1,1335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7faf9">
+  <meta name="description" content="Complete developer guide and API reference for Tedd.FastNoise2, Tedd.FastNoise2.Gpu, Tedd.FastNoise (v1), and Tedd.FastNoise.Gpu for .NET 10.">
+  <title>Documentation — Tedd.FastNoise &amp; Tedd.FastNoise2</title>
+  <link rel="icon" href="assets/noise-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="docs.css">
+  <script src="docs.js" defer></script>
+  <link rel="stylesheet" href="https://tedd.no/shared/project.css">
+  <script src="https://tedd.no/shared/project.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#doc-content">Skip to documentation</a>
+
+  <header class="site-header docs-header">
+    <a class="brand" href="index.html" aria-label="Tedd.FastNoise overview">
+      <img src="assets/noise-mark.svg" width="34" height="34" alt="">
+      <span>TEDD<span class="brand-slash">/</span>FASTNOISE</span>
+    </a>
+    <nav aria-label="Primary navigation">
+      <button type="button" id="toc-toggle" class="toc-toggle" aria-controls="docs-sidebar" aria-expanded="false">Contents</button>
+      <a href="index.html" class="keep-mobile">Overview</a>
+      <a href="index.html#fastnoise2">FastNoise2</a>
+      <a href="index.html#compare">v2 vs v1</a>
+      <a href="index.html#benchmarks">Benchmarks</a>
+      <a href="docs.html" class="is-active keep-mobile" aria-current="page">Docs</a>
+      <a href="https://github.com/tedd/Tedd.FastNoise">GitHub</a>
+      <a class="nav-cta" href="#installation">Install</a>
+    </nav>
+  </header>
+
+  <div id="docs-sidebar-backdrop" class="docs-sidebar-backdrop" aria-hidden="true"></div>
+
+  <div class="docs-shell">
+    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation table of contents">
+      <div class="docs-search-wrap">
+        <input id="docs-search" type="search" placeholder="Filter topics or APIs..." autocomplete="off" aria-label="Filter documentation topics">
+        <span id="docs-search-kbd" class="docs-search-kbd" aria-hidden="true">/</span>
+        <button type="button" id="docs-search-clear" class="docs-search-clear" aria-label="Clear filter">&times;</button>
+      </div>
+      <p id="docs-search-status" class="docs-search-status" aria-live="polite"></p>
+
+      <nav aria-label="Documentation sections">
+        <div class="docs-nav-group">
+          <p class="docs-nav-heading"><span>Getting Started</span></p>
+          <ul class="docs-nav-list">
+            <li><a href="#choosing" data-keywords="v1 v2 compare choose matrix differences fma shaderfloat64">Choosing v2 vs v1</a></li>
+            <li><a href="#installation" data-keywords="nuget install package net10 net11 aot vulkan silk">Installation &amp; Packages</a></li>
+            <li><a href="#quickstart" data-keywords="quickstart example tutorial hello world chunk terrain">Quick Start Recipes</a></li>
+            <li><a href="#coordinates" data-keywords="memory layout x-fastest planar interleaved worldregion gridregion">Memory Layout &amp; Regions</a></li>
+          </ul>
+        </div>
+
+        <div class="docs-nav-group">
+          <p class="docs-nav-heading"><span>Tedd.FastNoise2</span><span class="pkg-pill v2">v2 CPU</span></p>
+          <ul class="docs-nav-list">
+            <li><a href="#fn2-generator" data-keywords="FastNoiseGenerator2 NoiseType2 FractalType2 OctaveRotationMode Gradient Simplex Value Cellular FBm Ridged Billow">FastNoiseGenerator2 &amp; Kernels</a></li>
+            <li><a href="#fn2-planetary" data-keywords="planetary fp32 double derivatives NoiseSample3D ErosionStrength FloatInterval EvaluateBoxBounds3D">Planetary Precision &amp; Derivatives</a></li>
+            <li><a href="#fn2-stacks" data-keywords="NoiseStack2 NoiseLayer2 CompiledNoiseStack2 LayerBlend2 Is2D Transform Matrix4x4">NoiseStack2 &amp; Layer Fusion</a></li>
+            <li><a href="#fn2-lod" data-keywords="LodPolicy2 nyquist zero-mean fade octave cull">Zero-Mean LOD (LodPolicy2)</a></li>
+            <li><a href="#fn2-graphs" data-keywords="ProceduralGraph2 CompiledGraph2 GraphValue2 GraphOp2 AVX2 IL column hoisting FillPoints FillBatch">ProceduralGraph2 &amp; CompiledGraph2</a></li>
+            <li><a href="#fn2-voxtree" data-keywords="Voxtree64Compiler Tree64 CompileVolume CompileTerrain TryCompileVolume TryCompileTerrain minLeafLevel">Top-Down Tree64 Compilation</a></li>
+          </ul>
+        </div>
+
+        <div class="docs-nav-group">
+          <p class="docs-nav-heading"><span>Tedd.FastNoise2.Gpu</span><span class="pkg-pill v2-gpu">v2 GPU</span></p>
+          <ul class="docs-nav-list">
+            <li><a href="#fn2-gpu-producers" data-keywords="VulkanNoiseProducer2 VulkanGraphProducer2 RecordNoise3D RecordGridBatch3D RecordPoints GLSL SPIR-V">VulkanNoiseProducer2 &amp; Graph2</a></li>
+            <li><a href="#fn2-gpu-tree64" data-keywords="VulkanTree64Producer Tree64ChunkRequest RecordBatch Format V1 V2 compaction ReadTrustedSpan ReadTrustedTree">VulkanTree64Producer (Batched)</a></li>
+            <li><a href="#fn2-gpu-raytracing" data-keywords="VulkanTree64RayTracer VulkanTree64SceneRenderer GpuSceneChunkEntry GpuSceneCamera GpuRayQuery GpuRayHitResult shadows DDA">GPU Tree64 Raytracing &amp; Scene</a></li>
+          </ul>
+        </div>
+
+        <div class="docs-nav-group">
+          <p class="docs-nav-heading"><span>Tedd.FastNoise</span><span class="pkg-pill v1">v1 CPU</span></p>
+          <ul class="docs-nav-list">
+            <li><a href="#v1-generator" data-keywords="NoiseGenerator GetNoise Fill Create GridRegion2D GridRegion3D Chunk batch FastNoiseLite">NoiseGenerator &amp; Bulk Fills</a></li>
+            <li><a href="#v1-algorithms" data-keywords="OpenSimplex2 OpenSimplex2S Perlin Value ValueCubic Cellular DomainWarp RotationType3D">Algorithms, Fractals &amp; Warp</a></li>
+            <li><a href="#v1-stacks-lod" data-keywords="NoiseStack NoiseLayer CompiledNoiseStack LodPolicy DescribeActiveLayers IsVectorised">NoiseStack &amp; LodPolicy</a></li>
+            <li><a href="#v1-procedural" data-keywords="ProceduralGraph CompiledProceduralGraph ProceduralGeometry IntersectsBox IntersectsBoxShell Lookup Hash">ProceduralGraph &amp; Geometry</a></li>
+            <li><a href="#v1-backends" data-keywords="NoiseBackend Scalar Simd Parallel Gpu INoiseAccelerator NoiseAccelerator determinism L3 NoiseWorkPool">Backends, Determinism &amp; Accelerators</a></li>
+          </ul>
+        </div>
+
+        <div class="docs-nav-group">
+          <p class="docs-nav-heading"><span>Tedd.FastNoise.Gpu</span><span class="pkg-pill v1-gpu">v1 GPU</span></p>
+          <ul class="docs-nav-list">
+            <li><a href="#v1-gpu-noise" data-keywords="VulkanNoiseProducer VoxelTerrainSettings RecordNoise RecordTerrain 4x4x4 bricks">VulkanNoiseProducer &amp; 4³ Bricks</a></li>
+            <li><a href="#v1-gpu-graphs" data-keywords="VulkanGraphProducer VulkanGraphTerrainProducer VulkanGraphShaderCache shaderFloat64 skylight halo">Graph &amp; Planetary Terrain GPU</a></li>
+            <li><a href="#v1-gpu-layout" data-keywords="Forcecraft buffer layout synchronization barriers palette directory">Brick Contract &amp; Synchronization</a></li>
+          </ul>
+        </div>
+
+        <div class="docs-nav-group">
+          <p class="docs-nav-heading"><span>Tools &amp; Reference</span></p>
+          <ul class="docs-nav-list">
+            <li><a href="#tools" data-keywords="Designer WPF sample gallery benchmark Validate-Release.ps1">Designer, Samples &amp; Benchmarks</a></li>
+            <li><a href="#api-reference" data-keywords="public API reference index types classes structs enums">Complete Public API Reference</a></li>
+          </ul>
+        </div>
+      </nav>
+    </aside>
+
+    <main id="doc-content" class="docs-main">
+      <article class="docs-article">
+
+        <!-- HERO -->
+        <header class="docs-hero">
+          <p class="eyebrow"><span></span> Developer Guide &amp; API Reference</p>
+          <h1>Tedd.FastNoise &amp; FastNoise2 Documentation</h1>
+          <p class="lede">Everything you need to generate high-throughput coherent noise, compiled procedural terrain graphs, sparse <code>Tree64&lt;ushort&gt;</code> voxel chunks, and Vulkan compute pipelines in .NET 10.</p>
+          <div class="docs-hero-meta" aria-label="Target metadata">
+            <span class="meta-chip">.NET 10 (opt-in .NET 11)</span>
+            <span class="meta-chip">Apache-2.0</span>
+            <span class="meta-chip">AVX2 / FMA / Vector&lt;T&gt;</span>
+            <span class="meta-chip">Silk.NET Vulkan + Shaderc</span>
+          </div>
+
+          <div class="pkg-grid" aria-label="Package guides">
+            <a class="pkg-card" href="#fn2-generator">
+              <div class="pkg-card-head"><strong>Tedd.FastNoise2</strong><span class="pkg-pill v2">v2.0 CPU</span></div>
+              <p>FMA/AVX2 kernels, pure-FP32 planetary precision, analytical 3D derivatives, interval-bound <code>ProceduralGraph2</code>, and top-down <code>Tree64&lt;ushort&gt;</code> compilation.</p>
+            </a>
+            <a class="pkg-card" href="#fn2-gpu-producers">
+              <div class="pkg-card-head"><strong>Tedd.FastNoise2.Gpu</strong><span class="pkg-pill v2-gpu">v2.0 GPU</span></div>
+              <p>Pure-FP32 Vulkan noise &amp; graph compute (no <code>shaderFloat64</code>), wave-batched GPU <code>Tree64</code> compaction, and 3,300+ FPS multi-chunk DDA raytracing.</p>
+            </a>
+            <a class="pkg-card" href="#v1-generator">
+              <div class="pkg-card-head"><strong>Tedd.FastNoise</strong><span class="pkg-pill v1">v1.0 CPU</span></div>
+              <p>FastNoiseLite-compatible bit-identical noise across scalar, SIMD, parallel, x86, and ARM (no FMA), with L3-aware <code>NoiseWorkPool</code>, stacks, and typed <code>ProceduralGraph</code>.</p>
+            </a>
+            <a class="pkg-card" href="#v1-gpu-noise">
+              <div class="pkg-card-head"><strong>Tedd.FastNoise.Gpu</strong><span class="pkg-pill v1-gpu">v1.0 GPU</span></div>
+              <p>Vulkan compute float fields, Forcecraft 4³ packed voxel brick generation, and <code>shaderFloat64</code> planetary column + voxel graph terrain producers.</p>
+            </a>
+          </div>
+        </header>
+
+        <!-- ================================================================ -->
+        <!-- CHAPTER 1: GETTING STARTED                                       -->
+        <!-- ================================================================ -->
+        <section class="doc-section" id="choosing">
+          <p class="doc-chapter-tag">Getting Started</p>
+          <h2 id="choosing-heading">Choosing FastNoise2 vs FastNoise (v1)</h2>
+          <p>Both library lines live side by side in the repository under distinct package names and root namespaces (<code>Tedd.FastNoise2</code> vs <code>Tedd.FastNoise</code>), so you can adopt FastNoise2 in new pipelines or keep v1 wherever FastNoiseLite bit-for-bit compatibility is required.</p>
+
+          <div class="table-shell" role="region" aria-label="Comparison of Tedd.FastNoise2 and Tedd.FastNoise v1" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <th>Capability</th>
+                  <th><code>Tedd.FastNoise2</code> (+ <code>.Gpu</code>)</th>
+                  <th><code>Tedd.FastNoise</code> v1 (+ <code>.Gpu</code>)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Primary goal</td>
+                  <td>Maximum throughput, pure-FP32 planetary worlds, sparse <code>Tree64</code> compilation &amp; GPU raytracing</td>
+                  <td>Bit-for-bit FastNoiseLite 1.1.1 parity across scalar, SIMD, parallel, x86, and ARM</td>
+                </tr>
+                <tr>
+                  <td>Noise primitives</td>
+                  <td><code>Gradient</code>, <code>Simplex</code>, <code>Value</code>, <code>Cellular</code> (2×2×2 seam-free)</td>
+                  <td><code>OpenSimplex2</code>, <code>OpenSimplex2S</code>, <code>Perlin</code>, <code>Value</code>, <code>ValueCubic</code>, <code>Cellular</code> (7 return modes)</td>
+                </tr>
+                <tr>
+                  <td>FMA &amp; cross-ISA bits</td>
+                  <td>Uses hardware FMA and GPU fast-math; CPU &amp; GPU agree to <code>~1e-4</code> at planetary distances</td>
+                  <td>Deliberately avoids FMA; exact IEEE-754 bit equality across all CPU backends</td>
+                </tr>
+                <tr>
+                  <td>Planetary coordinates</td>
+                  <td><code>double</code> origins decomposed into modular-prime <code>(int32, float32)</code> per octave</td>
+                  <td><code>float</code> grid origins (or <code>Float64</code> inside <code>ProceduralGraph</code>)</td>
+                </tr>
+                <tr>
+                  <td>Analytical derivatives &amp; bounds</td>
+                  <td><code>GetNoiseWithDerivatives</code>, slope erosion, automatic <code>FloatInterval</code> box pruning</td>
+                  <td>Not included</td>
+                </tr>
+                <tr>
+                  <td>Procedural graphs</td>
+                  <td><code>ProceduralGraph2</code> (pure FP32, affine-matrix folding, AVX2 IL emit, 2D-in-3D hoisting, skip bitmasks)</td>
+                  <td><code>ProceduralGraph</code> (typed <code>Float32</code>/<code>Float64</code>/<code>Int32</code>/<code>UInt32</code>/<code>Bool</code>, tables, hashes, box geometry)</td>
+                </tr>
+                <tr>
+                  <td>Sparse voxel output</td>
+                  <td>Zero-dense-buffer top-down <code>Tedd.Voxtree</code> <code>Tree64&lt;ushort&gt;</code> (CPU &amp; Vulkan, Format V1/V2)</td>
+                  <td>4³ packed brick directory on Vulkan (<code>RecordTerrain</code>, <code>VulkanGraphTerrainProducer</code>)</td>
+                </tr>
+                <tr>
+                  <td>GPU <code>shaderFloat64</code></td>
+                  <td><span class="status yes">Not required</span> (pure FP32)</td>
+                  <td>Required for <code>VulkanGraphProducer</code> / <code>VulkanGraphTerrainProducer</code> (not for <code>VulkanNoiseProducer</code>)</td>
+                </tr>
+                <tr>
+                  <td>Default LOD policy</td>
+                  <td><code>LodPolicy2.Automatic</code> (zero-mean Ridged/Billow)</td>
+                  <td><code>LodPolicy.Disabled</code> (matches FastNoiseLite unless enabled)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout perf">
+            <span class="callout-title">Rule of thumb</span>
+            <p>Use <strong><code>Tedd.FastNoise2</code> + <code>Tedd.FastNoise2.Gpu</code></strong> for compiled procedural terrain graphs, large planetary worlds, sparse <code>Tree64&lt;ushort&gt;</code> voxel generation, and GPU compute/raytracing. Keep <strong><code>Tedd.FastNoise</code> (v1)</strong> when you need exact cross-architecture IEEE-754 bit identity with FastNoiseLite, <code>OpenSimplex2S</code> / <code>ValueCubic</code> / <code>DomainWarp</code>, or standalone multi-core CPU fills using the L3-confined <code>NoiseWorkPool</code>. See <a href="index.html#compare">head-to-head benchmarks</a> for measured timings.</p>
+          </div>
+        </section>
+
+        <section class="doc-section" id="installation">
+          <h2 id="installation-heading">Installation &amp; Requirements</h2>
+          <p>All four packages target <strong>.NET 10</strong> (optional .NET 11 preview builds use <code>-p:EnableNet11=true</code>). The CPU packages have zero graphics-driver dependencies and are marked trimmable and NativeAOT-compatible. Each GPU package pulls in its matching CPU package plus <code>Silk.NET.Vulkan</code> and <code>Silk.NET.Shaderc</code>.</p>
+
+          <div class="install-grid">
+            <div class="install-mini">
+              <div class="install-mini-head"><strong>Tedd.FastNoise2</strong><span class="pkg-pill v2">CPU + Tree64</span></div>
+              <p>Depends on <code>Tedd.Voxtree</code> (&ge; 3.5.0). No graphics driver required.</p>
+              <div class="install-command"><code>dotnet add package Tedd.FastNoise2</code><button type="button" data-copy="dotnet add package Tedd.FastNoise2">Copy</button></div>
+            </div>
+            <div class="install-mini">
+              <div class="install-mini-head"><strong>Tedd.FastNoise2.Gpu</strong><span class="pkg-pill v2-gpu">Vulkan Pure-FP32</span></div>
+              <p>Includes <code>Tedd.FastNoise2</code>, <code>Tedd.Voxtree</code>, Silk.NET Vulkan &amp; Shaderc.</p>
+              <div class="install-command"><code>dotnet add package Tedd.FastNoise2.Gpu</code><button type="button" data-copy="dotnet add package Tedd.FastNoise2.Gpu">Copy</button></div>
+            </div>
+            <div class="install-mini">
+              <div class="install-mini-head"><strong>Tedd.FastNoise</strong><span class="pkg-pill v1">v1 Bit-Exact CPU</span></div>
+              <p>Zero dependencies. FastNoiseLite-compatible scalar, SIMD &amp; parallel fills.</p>
+              <div class="install-command"><code>dotnet add package Tedd.FastNoise</code><button type="button" data-copy="dotnet add package Tedd.FastNoise">Copy</button></div>
+            </div>
+            <div class="install-mini">
+              <div class="install-mini-head"><strong>Tedd.FastNoise.Gpu</strong><span class="pkg-pill v1-gpu">v1 Vulkan Bricks</span></div>
+              <p>Includes <code>Tedd.FastNoise</code>, Silk.NET Vulkan &amp; Shaderc.</p>
+              <div class="install-command"><code>dotnet add package Tedd.FastNoise.Gpu</code><button type="button" data-copy="dotnet add package Tedd.FastNoise.Gpu">Copy</button></div>
+            </div>
+          </div>
+
+          <div class="callout note">
+            <span class="callout-title">NativeAOT &amp; dynamic code generation</span>
+            <p>Both <code>Tedd.FastNoise</code> and <code>Tedd.FastNoise2</code> set <code>IsTrimmable=true</code> and <code>IsAotCompatible=true</code>. Under JIT on x64 AVX2, <code>CompiledGraph2</code> emits zero-spill AVX2+FMA IL delegates (reported by <code>UsesCompiledAvx2Kernel</code>) and v1 <code>CompiledProceduralGraph</code> compiles expression-tree delegates (reported by <code>UsesDynamicCode</code>). Under NativeAOT where dynamic code generation is unavailable, both automatically fall back to their flat/SIMD evaluators without throwing.</p>
+          </div>
+        </section>
+
+        <section class="doc-section" id="quickstart">
+          <h2 id="quickstart-heading">Quick Start Recipes</h2>
+          <p>Select a workflow below to copy a complete, runnable starting point.</p>
+
+          <div class="tab-group">
+            <div class="tab-bar" role="tablist" aria-label="Quick start examples">
+              <button type="button" class="tab-btn" role="tab" id="qs-tab-fn2-tree" aria-controls="qs-panel-fn2-tree" aria-selected="true">FastNoise2 &rarr; Tree64</button>
+              <button type="button" class="tab-btn" role="tab" id="qs-tab-fn2-fill" aria-controls="qs-panel-fn2-fill" aria-selected="false" tabindex="-1">FastNoise2 Grid &amp; Stack</button>
+              <button type="button" class="tab-btn" role="tab" id="qs-tab-v1-chunk" aria-controls="qs-panel-v1-chunk" aria-selected="false" tabindex="-1">FastNoise v1 Chunk</button>
+              <button type="button" class="tab-btn" role="tab" id="qs-tab-fn2-gpu" aria-controls="qs-panel-fn2-gpu" aria-selected="false" tabindex="-1">FastNoise2 Vulkan GPU</button>
+            </div>
+
+            <div id="qs-panel-fn2-tree" class="tab-panel" role="tabpanel" aria-labelledby="qs-tab-fn2-tree">
+              <p class="tab-panel-note">Compile hills + 3D caves straight into a sparse 64&sup3; <code>Tree64&lt;ushort&gt;</code> with zero dense voxel array allocation. 2D subgraphs are automatically hoisted out of the vertical loop.</p>
+              <div class="code-block">
+                <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> Top-down Tree64&lt;ushort&gt; terrain + caves (Tedd.FastNoise2)</span><button type="button" class="code-copy-btn">Copy</button></div>
+                <pre><code><span class="kw">using</span> <span class="type">Tedd.FastNoise2</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise2.Procedural</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise2.Voxtree</span>;
+<span class="kw">using</span> <span class="type">Tedd.Voxtree</span>;
+
+<span class="kw">var</span> g = <span class="kw">new</span> <span class="type">ProceduralGraph2</span>();
+<span class="kw">var</span> (x, y, z) = (g.Input(<span class="num">0</span>), g.Input(<span class="num">1</span>), g.Input(<span class="num">2</span>));
+
+<span class="kw">var</span> hills = g.Noise2D(<span class="kw">new</span> <span class="type">FastNoiseGenerator2</span>(<span class="num">1337</span>)
+{
+    NoiseType = <span class="type">NoiseType2</span>.Gradient,
+    FractalType = <span class="type">FractalType2</span>.FBm,
+    Frequency = <span class="num">0.0035f</span>,
+    Octaves = <span class="num">4</span>,
+}, x, z);
+
+<span class="kw">var</span> caves = g.Noise3D(<span class="kw">new</span> <span class="type">FastNoiseGenerator2</span>(<span class="num">4242</span>)
+{
+    NoiseType = <span class="type">NoiseType2</span>.Simplex,
+    FractalType = <span class="type">FractalType2</span>.FBm,
+    Frequency = <span class="num">0.025f</span>,
+    Octaves = <span class="num">2</span>,
+}, x, y, z);
+
+<span class="kw">var</span> height = g.Constant(<span class="num">34f</span>) + hills * g.Constant(<span class="num">24f</span>);
+<span class="kw">var</span> isGround = g.LessThanOrEqual(y, height);
+<span class="kw">var</span> isCave = g.GreaterThan(caves, g.Constant(<span class="num">0.38f</span>));
+<span class="kw">var</span> solid = g.And(isGround, g.Not(isCave));
+
+<span class="comment">// Material IDs: 0 = air, 1 = stone, 2 = grass</span>
+<span class="kw">var</span> isTop = g.GreaterThan(y, height - g.Constant(<span class="num">2.5f</span>));
+<span class="kw">var</span> mat = g.Select(solid, g.Select(isTop, g.Material(<span class="num">2</span>), g.Material(<span class="num">1</span>)), g.Material(<span class="num">0</span>));
+
+<span class="type">CompiledGraph2</span> compiled = g.Compile(mat);
+
+<span class="comment">// levels = 6 -> 64^3 chunk; minLeafLevel = 0 (1^3 full detail) or 2 (4^3 distant LOD)</span>
+<span class="type">Tree64</span>&lt;<span class="type">ushort</span>&gt; chunk = <span class="type">Voxtree64Compiler</span>.CompileVolume(
+    compiled, levels: <span class="num">6</span>, originX: <span class="num">5_000_000.0</span>, originY: <span class="num">0.0</span>, originZ: <span class="num">5_000_000.0</span>,
+    step: <span class="num">1f</span>, minLeafLevel: <span class="num">0</span>);</code></pre>
+              </div>
+            </div>
+
+            <div id="qs-panel-fn2-fill" class="tab-panel" role="tabpanel" aria-labelledby="qs-tab-fn2-fill" hidden>
+              <p class="tab-panel-note">Fill 2D/3D planetary grids directly with <code>FastNoiseGenerator2</code> or fuse multiple affine-transformed layers with <code>NoiseStack2</code>.</p>
+              <div class="code-block">
+                <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> Planetary 3D fill and NoiseStack2 (Tedd.FastNoise2)</span><button type="button" class="code-copy-btn">Copy</button></div>
+                <pre><code><span class="kw">using</span> <span class="type">System.Numerics</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise2</span>;
+
+<span class="kw">var</span> stack = <span class="kw">new</span> <span class="type">NoiseStack2</span>
+{
+    Lod = <span class="type">LodPolicy2</span>.Automatic <span class="kw">with</span> { CullLayers = <span class="kw">true</span> }
+};
+
+stack.Add(<span class="kw">new</span> <span class="type">NoiseLayer2</span>
+{
+    Source = <span class="kw">new</span> <span class="type">FastNoiseGenerator2</span>(<span class="num">101</span>) { NoiseType = <span class="type">NoiseType2</span>.Gradient, FractalType = <span class="type">FractalType2</span>.FBm, Frequency = <span class="num">0.001f</span>, Octaves = <span class="num">5</span> },
+    Amplitude = <span class="num">1.0f</span>,
+    FeatureSize = <span class="num">500f</span>,
+    Is2D = <span class="kw">true</span>, <span class="comment">// Automatically hoisted out of the Y loop in 3D fills!</span>
+    Name = <span class="str">"continents"</span>
+});
+
+stack.Add(<span class="kw">new</span> <span class="type">NoiseLayer2</span>
+{
+    Source = <span class="kw">new</span> <span class="type">FastNoiseGenerator2</span>(<span class="num">202</span>) { NoiseType = <span class="type">NoiseType2</span>.Simplex, FractalType = <span class="type">FractalType2</span>.Ridged, Frequency = <span class="num">0.01f</span>, Octaves = <span class="num">4</span> },
+    Blend = <span class="type">LayerBlend2</span>.Add,
+    Amplitude = <span class="num">0.35f</span>,
+    FeatureSize = <span class="num">40f</span>,
+    Transform = <span class="type">Matrix4x4</span>.CreateScale(<span class="num">1f</span>, <span class="num">2.5f</span>, <span class="num">1f</span>), <span class="comment">// Folded into octave matrices at compile time</span>
+    Name = <span class="str">"overhangs"</span>
+});
+
+<span class="type">CompiledNoiseStack2</span> world = stack.Compile();
+<span class="kw">var</span> region = <span class="kw">new</span> <span class="type">WorldRegion3D</span>(<span class="num">1_000_000.0</span>, <span class="num">0.0</span>, -<span class="num">2_500_000.0</span>, <span class="num">64</span>, <span class="num">64</span>, <span class="num">64</span>, Step: <span class="num">1f</span>);
+<span class="kw">var</span> buffer = <span class="kw">new</span> <span class="type">float</span>[region.SampleCount];
+world.Fill(buffer, region);</code></pre>
+              </div>
+            </div>
+
+            <div id="qs-panel-v1-chunk" class="tab-panel" role="tabpanel" aria-labelledby="qs-tab-v1-chunk" hidden>
+              <p class="tab-panel-note">Bit-exact FastNoiseLite-compatible fills across scalar, SIMD, and L3-aware parallel backends.</p>
+              <div class="code-block">
+                <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> Bit-exact 3D chunk fill (Tedd.FastNoise v1)</span><button type="button" class="code-copy-btn">Copy</button></div>
+                <pre><code><span class="kw">using</span> <span class="type">Tedd.FastNoise</span>;
+
+<span class="kw">var</span> noise = <span class="kw">new</span> <span class="type">NoiseGenerator</span>(seed: <span class="num">1337</span>)
+{
+    NoiseType = <span class="type">NoiseType</span>.OpenSimplex2,
+    FractalType = <span class="type">FractalType</span>.FBm,
+    Octaves = <span class="num">5</span>,
+    Frequency = <span class="num">0.005f</span>,
+    Lod = <span class="type">LodPolicy</span>.Automatic,
+};
+
+<span class="comment">// 16x256x16 world column (X-fastest: x + width * (y + height * z))</span>
+<span class="kw">var</span> region = <span class="kw">new</span> <span class="type">GridRegion3D</span>(chunkX * <span class="num">16</span>, <span class="num">0</span>, chunkZ * <span class="num">16</span>, <span class="num">16</span>, <span class="num">256</span>, <span class="num">16</span>, Step: <span class="num">1f</span>);
+<span class="kw">var</span> density = <span class="kw">new</span> <span class="type">float</span>[region.SampleCount];
+noise.Fill(density, region); <span class="comment">// NoiseBackend.Auto selects L3-aware Parallel SIMD</span></code></pre>
+              </div>
+            </div>
+
+            <div id="qs-panel-fn2-gpu" class="tab-panel" role="tabpanel" aria-labelledby="qs-tab-fn2-gpu" hidden>
+              <p class="tab-panel-note">Generate compacted <code>Tree64&lt;ushort&gt;</code> Format V2 chunks in a wave batch on Vulkan and raytrace 512 chunks directly to RGBA8 with zero CPU readback.</p>
+              <div class="code-block">
+                <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> Wave-batched GPU Tree64 + Scene Renderer (Tedd.FastNoise2.Gpu)</span><button type="button" class="code-copy-btn">Copy</button></div>
+                <pre><code><span class="kw">using</span> <span class="type">System.Numerics</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise2.Gpu</span>;
+<span class="kw">using</span> <span class="type">Tedd.Voxtree</span>;
+
+<span class="comment">// 1. Build a wave-batched GPU Tree64 producer (Format V2 = 32B internal / 16B leaf nodes)</span>
+<span class="kw">using var</span> producer = <span class="kw">new</span> <span class="type">VulkanTree64Producer</span>(vk, device, compiledGraph, <span class="type">Tree64FormatVersion</span>.V2);
+<span class="type">ulong</span> scratchBytes = <span class="type">VulkanTree64Producer</span>.RequiredScratchBytes(levels: <span class="num">6</span>, <span class="kw">out</span> _, <span class="kw">out</span> _);
+<span class="type">ulong</span> outBytes = <span class="type">VulkanTree64Producer</span>.RequiredOutputBytes(levels: <span class="num">6</span>, <span class="type">Tree64FormatVersion</span>.V2);
+
+<span class="comment">// Record 64 chunks in one interleaved GPU wave (12 barriers instead of 768)</span>
+producer.RecordBatch(commandBuffer, chunkBindings, chunkRequests, levels: <span class="num">6</span>);
+
+<span class="comment">// 2. Register each compacted chunk into a contiguous VRAM arena with tight sub-AABB bounds</span>
+<span class="type">GpuSceneChunkEntry</span> entry = <span class="type">GpuSceneChunkEntry</span>.FromEncodedPacket(arenaBaseWord, encodedWords);
+
+<span class="comment">// 3. Render the 16x2x16 chunk world to a 1920x1080 RGBA8 buffer in one compute pass</span>
+<span class="kw">var</span> camera = <span class="kw">new</span> <span class="type">GpuSceneCamera</span>
+{
+    Origin = <span class="kw">new</span> <span class="type">Vector3</span>(<span class="num">512f</span>, <span class="num">92f</span>, <span class="num">180f</span>),
+    Forward = <span class="type">Vector3</span>.Normalize(<span class="kw">new</span> <span class="type">Vector3</span>(<span class="num">0f</span>, -<span class="num">0.22f</span>, <span class="num">0.97f</span>)),
+    Right = <span class="type">Vector3</span>.UnitX,
+    Up = <span class="type">Vector3</span>.Normalize(<span class="kw">new</span> <span class="type">Vector3</span>(<span class="num">0f</span>, <span class="num">0.97f</span>, <span class="num">0.22f</span>)),
+    TanHalfFovY = <span class="type">MathF</span>.Tan(<span class="num">60f</span> * <span class="type">MathF</span>.PI / <span class="num">360f</span>),
+    MaxDistance = <span class="num">1400f</span>,
+    FogDistance = <span class="num">1350f</span>,
+    Flags = <span class="num">1u</span> <span class="comment">// bit 0 = trace directional sun shadows (0 = fast64 primary-only pipeline)</span>
+};
+<span class="kw">using var</span> renderer = <span class="kw">new</span> <span class="type">VulkanTree64SceneRenderer</span>(vk, device);
+renderer.RecordRenderCamera(commandBuffer, cameraBinding, <span class="kw">in</span> camera,
+    gridX: <span class="num">16</span>, gridY: <span class="num">2</span>, gridZ: <span class="num">16</span>, chunkLevels: <span class="num">6</span>, width: <span class="num">1920</span>, height: <span class="num">1080</span>);</code></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="doc-section" id="coordinates">
+          <h2 id="coordinates-heading">Memory Layout &amp; Coordinate Regions</h2>
+          <p>Every grid fill in both v1 and FastNoise2 writes samples in <strong>X-fastest</strong> order so adjacent X samples occupy one contiguous SIMD register store. Nothing in the noise kernels assumes which axis is vertical (heightmap or voxel conventions are chosen by the caller or terrain compiler).</p>
+
+          <div class="table-shell" role="region" aria-label="Memory layout and indexing formulas" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <th>Layout</th>
+                  <th>Index Formula</th>
+                  <th>Used By</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>2D Grid (X-fastest)</td>
+                  <td><code>destination[x + width * y]</code></td>
+                  <td><code>GridRegion2D</code>, <code>WorldRegion2D</code>, GPU float fields</td>
+                </tr>
+                <tr>
+                  <td>3D Grid (X-fastest, then Y, then Z)</td>
+                  <td><code>destination[x + width * (y + height * z)]</code></td>
+                  <td><code>GridRegion3D</code>, <code>WorldRegion3D</code>, GPU float fields</td>
+                </tr>
+                <tr>
+                  <td><code>GraphDataLayout2.Planar</code> (SoA)</td>
+                  <td><code>buffer[channel * sampleCount + sampleIndex]</code></td>
+                  <td>Default for <code>CompiledGraph2</code> &amp; <code>VulkanGraphProducer2</code> (fastest SIMD stores)</td>
+                </tr>
+                <tr>
+                  <td><code>GraphDataLayout2.Interleaved</code> (AoS)</td>
+                  <td><code>buffer[sampleIndex * channelCount + channel]</code></td>
+                  <td>Optional in <code>CompiledGraph2</code> / <code>VulkanGraphProducer2</code>; always used in v1 <code>CompiledProceduralGraph</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="concept-grid">
+            <div class="concept-card">
+              <strong><code>WorldRegion2D</code> / <code>WorldRegion3D</code> (v2)</strong>
+              <p>Takes <code>double</code> world origins (<code>OriginX/Y/Z</code>), integer dimensions, and <code>float Step = 1f</code>. Preserves precision millions of units from zero.</p>
+            </div>
+            <div class="concept-card">
+              <strong><code>GridRegion2D</code> / <code>GridRegion3D</code> (v1)</strong>
+              <p>Takes <code>float</code> origins, integer dimensions, and <code>float Step = 1f</code>. Includes <code>GridRegion3D.Chunk(cx, cy, cz, chunkSize, step)</code>.</p>
+            </div>
+            <div class="concept-card">
+              <strong>Voxel Center Offset</strong>
+              <p>Regions start at <code>Origin</code> and step by <code>n * Step</code>. For center-sampled LODs, pass <code>origin + 0.5 * step</code> explicitly (used automatically inside <code>Voxtree64Compiler</code>).</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- CHAPTER 2: TEDD.FASTNOISE2 (CPU)                                 -->
+        <!-- ================================================================ -->
+        <section class="doc-section" id="fn2-generator">
+          <p class="doc-chapter-tag">Tedd.FastNoise2 <span class="pkg-pill v2">v2.0 CPU</span></p>
+          <h2 id="fn2-generator-heading">FastNoiseGenerator2 &amp; Noise Kernels</h2>
+          <p><code>FastNoiseGenerator2</code> is the core v2 generator designed for hardware FMA/AVX2 throughput, pure-<code>FP32</code> planetary coordinates, analytical 3D derivatives, and rigorous spatial bounds. On x64 AVX2 it dispatches to specialized plane-cached and row-hoisted kernels; on other architectures it uses generic <code>Vector&lt;float&gt;</code> SIMD or scalar fallbacks.</p>
+
+          <h3>Configuration Properties &amp; Defaults</h3>
+          <div class="table-shell" role="region" aria-label="FastNoiseGenerator2 properties and defaults" tabindex="0">
+            <table>
+              <thead>
+                <tr><th>Property</th><th>Type</th><th>Default</th><th>Description</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>Seed</code></td><td><code>int</code></td><td><code>1337</code></td><td>32-bit world seed (passed to constructor or setter).</td></tr>
+                <tr><td><code>NoiseType</code></td><td><code>NoiseType2</code></td><td><code>Gradient</code></td><td><code>Gradient</code>, <code>Simplex</code>, <code>Value</code>, or <code>Cellular</code>.</td></tr>
+                <tr><td><code>FractalType</code></td><td><code>FractalType2</code></td><td><code>None</code></td><td><code>None</code>, <code>FBm</code>, <code>Ridged</code> (zero-mean), or <code>Billow</code> (zero-mean).</td></tr>
+                <tr><td><code>OctaveRotation</code></td><td><code>OctaveRotationMode</code></td><td><code>RotateOctaves</code></td><td><code>None</code> (axis-aligned, fastest) or <code>RotateOctaves</code> (irrational 2D/3D orthogonal rotation per octave).</td></tr>
+                <tr><td><code>Frequency</code></td><td><code>float</code></td><td><code>0.01f</code></td><td>Base frequency in cycles per world unit (must be finite and <code>&gt; 0</code>).</td></tr>
+                <tr><td><code>Octaves</code></td><td><code>int</code></td><td><code>4</code></td><td>Octave count at full detail (<code>1..16</code>).</td></tr>
+                <tr><td><code>Lacunarity</code></td><td><code>float</code></td><td><code>2.0f</code></td><td>Frequency multiplier per octave (must be finite and <code>&gt; 1</code>).</td></tr>
+                <tr><td><code>Gain</code></td><td><code>float</code></td><td><code>0.5f</code></td><td>Amplitude multiplier per octave (must be finite and <code>&gt; 0</code>).</td></tr>
+                <tr><td><code>ErosionStrength</code></td><td><code>float</code></td><td><code>0f</code></td><td>Analytical-gradient slope damping <code>1 / (1 + k * |grad|&sup2;)</code> (typically <code>0..2</code>; <code>0</code> disables).</td></tr>
+                <tr><td><code>Lod</code></td><td><code>LodPolicy2</code></td><td><code>LodPolicy2.Automatic</code></td><td>Automatic Nyquist octave culling &amp; fade policy. Set <code>LodPolicy2.Disabled</code> for raw fixed-octave evaluation.</td></tr>
+                <tr><td><code>ParallelThreshold</code></td><td><code>int</code></td><td><code>16_384</code></td><td>Minimum <code>SampleCount</code> before <code>NoiseBackend2.Auto</code> parallelizes across CPU cores.</td></tr>
+                <tr><td><code>FractalBounding</code></td><td><code>float</code></td><td><em>computed</em></td><td>Read-only normalization factor computed from full-detail <code>Octaves</code> and <code>Gain</code>; held invariant across LODs.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Noise Primitives (<code>NoiseType2</code>) &amp; Fractals (<code>FractalType2</code>)</h3>
+          <div class="table-shell" role="region" aria-label="NoiseType2 primitives" tabindex="0">
+            <table>
+              <thead>
+                <tr><th>Enum Value</th><th>Construction &amp; Characteristics</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>NoiseType2.Gradient</code></td><td>Table-free sign-bit cubic gradient noise (Perlin-style). Supports row-hoisted and plane-cached AVX2 fills; pair with <code>OctaveRotationMode.RotateOctaves</code> to eliminate grid artifacts or <code>None</code> for peak speed.</td></tr>
+                <tr><td><code>NoiseType2.Simplex</code></td><td>Single-pass radial simplex gradient noise with C&sup3; quartic (2D) / C&sup2; cubic (3D) <code>r&sup2; = 0.5</code> falloffs and table-free sign-bit gradients. Isotropic in 3D with fast analytical derivatives.</td></tr>
+                <tr><td><code>NoiseType2.Value</code></td><td>Integer-hash trilinear/bilinear value noise with plane caching. Lowest arithmetic cost per sample.</td></tr>
+                <tr><td><code>NoiseType2.Cellular</code></td><td>Seam-free <code>2&times;2</code> (2D) / <code>2&times;2&times;2</code> (3D) half-cell jittered Worley cellular distance field mapped to <code>[-1, 1]</code>. Great for caves, crags, and fissures without checking 27 neighbor cells.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout warn">
+            <span class="callout-title">2D vs 3D GetNoise overload note</span>
+            <p><code>GetNoise(double x, double y)</code> always samples 2D at full detail (<code>step = 0</code>) so a 3-argument call <code>GetNoise(x, y, z)</code> can never silently bind to a 2D LOD overload. To sample 2D with an explicit LOD spacing, call <code>GetNoise2D(double x, double y, float step = 0f)</code>; for 3D, call <code>GetNoise(x, y, z, step)</code> or <code>GetNoise3D(x, y, z, step)</code>.</p>
+          </div>
+        </section>
+
+        <section class="doc-section" id="fn2-planetary">
+          <h2 id="fn2-planetary-heading">Planetary Pure-FP32 Precision, Derivatives &amp; Bounds</h2>
+          <p>Conventional <code>float32</code> noise breaks down into stepped artifacts beyond a few tens of thousands of voxels because multiplying a large world coordinate by frequency loses fractional mantissa bits. Conversely, evaluating noise in <code>float64</code> tanks SIMD lane width and requires Vulkan <code>shaderFloat64</code> (which is slow or unavailable on consumer/mobile GPUs).</p>
+          <p><code>Tedd.FastNoise2</code> solves this at the chunk/region origin: each octave converts the <code>double</code> world origin once into an integer primed lattice cell (<code>int32</code>) plus a small fractional offset in <code>[0, 1)</code> (<code>float32</code>) and a <code>3&times;3</code> local matrix. Every inner-loop voxel then runs in <strong>pure <code>float32</code></strong>—both on AVX2 CPU and on Vulkan GPU—maintaining <code>~1e-4</code> CPU/GPU agreement millions of voxels away from <code>(0, 0, 0)</code>.</p>
+
+          <h3>Analytical 3D Derivatives &amp; Slope Erosion</h3>
+          <div class="api-sig">NoiseSample3D GetNoiseWithDerivatives(double x, double y, double z, float step = 0f)</div>
+          <p>Returns a <code>NoiseSample3D(float Value, float Dx, float Dy, float Dz)</code> containing both the noise value and its exact analytical world-space gradient (chained through octave rotation matrices and fractal shapers), plus <code>GradientLength</code>. Setting <code>ErosionStrength &gt; 0</code> uses the running gradient magnitude to damp finer octaves on steep slopes (<code>1 / (1 + k * |grad|&sup2;)</code>), creating eroded ridges and smoother valley floors.</p>
+
+          <h3>Rigorous 3D Box Bounds (<code>FloatInterval</code>)</h3>
+          <div class="api-sig">FloatInterval EvaluateBoxBounds3D(double centerX, double centerY, double centerZ, float boxSide, float evalStep = 1f)</div>
+          <p>Computes a conservative <code>[Min, Max]</code> interval guaranteed to contain every sample inside the cube of side <code>boxSide</code> centered at <code>(centerX, centerY, centerZ)</code>. Coarse octaves use analytical derivatives and second-order Taylor/Lipschitz remainders; fine octaves fall back to hard amplitude envelopes. <code>FloatInterval</code> provides <code>Span</code>, <code>AlwaysNegative</code>, <code>AlwaysPositive</code>, and interval arithmetic operators (<code>+</code>, <code>-</code>, <code>*</code>).</p>
+
+          <div class="code-block">
+            <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> Derivatives, erosion, and box bounds</span><button type="button" class="code-copy-btn">Copy</button></div>
+            <pre><code><span class="kw">var</span> gen = <span class="kw">new</span> <span class="type">FastNoiseGenerator2</span>(<span class="num">77</span>)
+{
+    NoiseType = <span class="type">NoiseType2</span>.Simplex,
+    FractalType = <span class="type">FractalType2</span>.Ridged,
+    Frequency = <span class="num">0.004f</span>,
+    Octaves = <span class="num">5</span>,
+    ErosionStrength = <span class="num">0.45f</span>
+};
+
+<span class="type">NoiseSample3D</span> sample = gen.GetNoiseWithDerivatives(<span class="num">5_000_120.0</span>, <span class="num">48.0</span>, -<span class="num">3_000_040.0</span>);
+<span class="type">float</span> steepness = sample.GradientLength;
+
+<span class="comment">// Check whether an entire 64^3 chunk could ever exceed a density threshold</span>
+<span class="type">FloatInterval</span> bounds = gen.EvaluateBoxBounds3D(<span class="num">5_000_128.0</span>, <span class="num">160.0</span>, -<span class="num">3_000_000.0</span>, boxSide: <span class="num">64f</span>, evalStep: <span class="num">1f</span>);
+<span class="kw">if</span> (bounds.Max &lt; <span class="num">0.2f</span>) { <span class="comment">/* Prune entire 64^3 volume in O(1) */</span> }</code></pre>
+          </div>
+        </section>
+
+        <section class="doc-section" id="fn2-stacks">
+          <h2 id="fn2-stacks-heading">NoiseStack2 &amp; CompiledNoiseStack2</h2>
+          <p><code>NoiseStack2</code> is a high-level multi-layer builder that compiles directly into a folded <code>CompiledGraph2</code> per LOD step. Because it emits a compiled graph rather than interpreting layers, it automatically gets:</p>
+          <ul>
+            <li><strong>Compile-time affine matrix folding:</strong> any <code>NoiseLayer2.Transform</code> (<code>Matrix4x4</code>) is multiplied into each octave's lattice matrix in <code>double</code> precision at compile time—zero extra runtime coordinate math.</li>
+            <li><strong>2D-in-3D column hoisting:</strong> set <code>Is2D = true</code> on horizontal layers (such as continents or biomes) in a 3D stack, and <code>CompiledGraph2</code> / <code>VulkanGraphProducer2</code> evaluates them once per <code>(X, Z)</code> column instead of repeating across every <code>Y</code> slice.</li>
+            <li><strong>Shared CPU &amp; GPU reuse:</strong> call <code>CompileGraph2D(step)</code> or <code>CompileGraph3D(step)</code> (or <code>CompiledNoiseStack2.GetGraph2D/3D</code>) to hand the exact same compiled graph to <code>VulkanGraphProducer2</code>.</li>
+          </ul>
+
+          <div class="table-shell" role="region" aria-label="NoiseLayer2 properties" tabindex="0">
+            <table>
+              <thead><tr><th>Property</th><th>Default</th><th>Notes</th></tr></thead>
+              <tbody>
+                <tr><td><code>Source</code></td><td><em>required</em></td><td><code>FastNoiseGenerator2</code> instance snapshotted on <code>Compile()</code>.</td></tr>
+                <tr><td><code>Blend</code></td><td><code>LayerBlend2.Add</code></td><td><code>Add</code>, <code>Subtract</code>, <code>Multiply</code>, <code>Min</code>, <code>Max</code>, <code>Replace</code>, <code>Lerp</code>. Ignored on the first surviving layer.</td></tr>
+                <tr><td><code>Amplitude</code></td><td><code>1f</code></td><td>Folded directly into compiled octave amplitudes.</td></tr>
+                <tr><td><code>Offset</code></td><td><code>0f</code></td><td>Added after <code>Amplitude</code> and before blending.</td></tr>
+                <tr><td><code>BlendFactor</code></td><td><code>0.5f</code></td><td>Weight for <code>LayerBlend2.Lerp</code> (<code>0</code> = accumulator, <code>1</code> = this layer).</td></tr>
+                <tr><td><code>FeatureSize</code></td><td><code>0f</code></td><td>Minimum feature size in world units when <code>Lod.CullLayers</code> is enabled (<code>0</code> = always evaluate).</td></tr>
+                <tr><td><code>Is2D</code></td><td><code>false</code></td><td>In 3D stacks, evaluates in <code>(X, Z)</code> to trigger automatic Y-loop column hoisting.</td></tr>
+                <tr><td><code>Transform</code></td><td><code>null</code></td><td>Optional <code>Matrix4x4?</code> affine coordinate transform folded into octave matrices.</td></tr>
+                <tr><td><code>Name</code></td><td><code>null</code></td><td>Diagnostic label returned by <code>CompiledNoiseStack2.DescribeActiveLayers(step)</code>.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p><code>CompiledNoiseStack2</code> is immutable and thread-safe, caching compiled graphs per normalized <code>step</code>. It exposes <code>GetNoise</code>, <code>GetNoise2D</code>, <code>GetNoise3D</code>, <code>Fill</code>, multi-region <code>FillBatch</code> (supporting mixed LOD steps in parallel), <code>FillPoints2D</code> / <code>FillPoints3D</code> (both local <code>float</code> and planetary <code>double</code> spans), and <code>DescribeActiveLayers(step)</code>.</p>
+        </section>
+
+        <section class="doc-section" id="fn2-lod">
+          <h2 id="fn2-lod-heading">Zero-Mean Level of Detail (LodPolicy2)</h2>
+          <p>When rendering multi-LOD voxel worlds (such as LOD 0 <code>1&sup3;</code> chunks beside LOD 2 <code>4&sup3;</code> chunks), two artifacts ruin visual continuity: aliasing from unrepresentable high frequencies, and <strong>elevation shift</strong> when rectified fractals (<code>Ridged</code> or <code>Billow</code>) drop octaves.</p>
+          <p><code>LodPolicy2.Automatic</code> (the default in FastNoise2) resolves both:</p>
+          <ul>
+            <li>Drops any octave whose wavelength <code>1 / (Frequency * Lacunarity^i)</code> falls below <code>NyquistFactor * step</code> (default <code>NyquistFactor = 2f</code>).</li>
+            <li>Smoothly ramps the finest surviving octave via <code>FadeLastOctave = true</code> all the way down to zero once even the base octave is finer than the sample grid.</li>
+            <li>Keeps <code>FractalBounding</code> invariant across LODs and removes the DC bias from sub-octaves in <code>FractalType2.Ridged</code> and <code>FractalType2.Billow</code> so mean terrain height stays locked across LOD boundaries.</li>
+            <li>Optionally skips entire layers in <code>NoiseStack2</code> when <code>CullLayers = true</code> and <code>FeatureSize &lt; NyquistFactor * step</code>.</li>
+          </ul>
+          <div class="api-sig">(int ActiveOctaves, float LastOctaveFade) = lod.Resolve(baseFrequency, lacunarity, octaves, step);</div>
+        </section>
+
+        <section class="doc-section" id="fn2-graphs">
+          <h2 id="fn2-graphs-heading">ProceduralGraph2 &amp; CompiledGraph2</h2>
+          <p><code>ProceduralGraph2</code> builds pure-<code>float32</code> multi-input, multi-output directed acyclic graphs (DAGs) that compile once and run identically across CPU scalar, CPU AVX2+FMA IL kernels, interval-pruned top-down <code>Tree64</code> compilation, and pure-<code>FP32</code> Vulkan compute shaders.</p>
+
+          <h3>Builder Operations</h3>
+          <div class="table-shell" role="region" aria-label="ProceduralGraph2 builder methods" tabindex="0">
+            <table>
+              <thead><tr><th>Category</th><th>Methods &amp; Operators</th></tr></thead>
+              <tbody>
+                <tr><td>Inputs &amp; constants</td><td><code>Input(index)</code> (0=X, 1=Y, 2=Z for spatial graphs; up to index 64), <code>Constant(float)</code>, <code>Material(uint)</code> (0..65535)</td></tr>
+                <tr><td>Arithmetic</td><td><code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, unary <code>-</code>, <code>MultiplyAdd(a, b, c)</code>, <code>Abs</code>, <code>Floor</code>, <code>Sqrt</code>, <code>Min</code>, <code>Max</code>, <code>Clamp</code>, <code>Lerp</code>, <code>SmoothStep</code></td></tr>
+                <tr><td>Logic &amp; branching</td><td><code>LessThan</code>, <code>LessThanOrEqual</code>, <code>GreaterThan</code>, <code>GreaterThanOrEqual</code>, <code>And</code>, <code>Or</code>, <code>Not</code>, <code>Select(cond, ifTrue, ifFalse)</code></td></tr>
+                <tr><td>Noise sampling</td><td><code>Noise2D(gen, x, y, step = 1f)</code>, <code>Noise3D(gen, x, y, z, step = 1f)</code> (captures LOD-resolved <code>GraphNoiseSpec2</code>)</td></tr>
+                <tr><td>Folded affine transforms</td><td><code>Scale2D</code>, <code>Translate2D</code>, <code>Rotate2D</code>, <code>Transform2D</code>, <code>Scale3D</code>, <code>Translate3D</code>, <code>RotateX</code>, <code>RotateY</code>, <code>RotateZ</code>, <code>Transform3D(x, y, z, in Matrix4x4)</code>, <code>Transform3D(x, y, z, m00..tz)</code></td></tr>
+                <tr><td>Compilation</td><td><code>Compile(params ReadOnlySpan&lt;GraphValue2&gt; outputs)</code> &rarr; immutable <code>CompiledGraph2</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Compiler Optimizations inside <code>CompiledGraph2</code></h3>
+          <ol>
+            <li><strong>Constant folding &amp; CSE:</strong> constant expressions fold at build time; commutative operands canonicalize so identical subgraphs share one node.</li>
+            <li><strong>Affine &amp; amplitude folding:</strong> linear chains of <code>Scale</code>/<code>Rotate</code>/<code>Translate</code>/<code>Transform</code> feeding a noise node fold directly into <code>GraphOctaveTemplate</code> matrices in <code>double</code> precision, and downstream scalar multipliers fold into octave amplitudes.</li>
+            <li><strong>FMA fusion &amp; dead-node elimination:</strong> <code>a * b + c</code> patterns fuse into <code>GraphOp2.MultiplyAdd</code>, and unreachable nodes are stripped.</li>
+            <li><strong>Compile-time dead-branch skip masks:</strong> for graphs up to 64 nodes, <code>Select</code>/<code>And</code>/<code>Or</code> guards precompute 64-bit skip masks so SIMD lanes (via <code>vmovmskps</code>) and interval evaluation bypass entire dead subtrees (e.g., skipping 3D cave noise in sky air).</li>
+            <li><strong>Startup AVX2 IL compilation &amp; 2D-in-3D hoisting:</strong> on x64 AVX2, <code>GraphKernelCompiler2</code> emits specialized register-resident IL kernels for grid rows, point batches, 64-voxel bricks, and 64-box interval bricks (<code>UsesCompiledAvx2Kernel</code>), and automatically splits Y-invariant 2D subgraphs into a hoisted column plan (<code>UsesColumnHoisting</code>).</li>
+          </ol>
+
+          <h3>Execution APIs on <code>CompiledGraph2</code></h3>
+          <div class="code-block">
+            <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> Multi-output graph fills, intervals, batches, and arbitrary points</span><button type="button" class="code-copy-btn">Copy</button></div>
+            <pre><code><span class="comment">// Single world-space point (zero heap allocation for typical graphs)</span>
+<span class="type">Span</span>&lt;<span class="type">float</span>&gt; ptOut = <span class="kw">stackalloc float</span>[compiled.OutputCount];
+compiled.Evaluate(<span class="kw">stackalloc double</span>[] { x, y, z }, ptOut);
+
+<span class="comment">// Spatial box interval propagation</span>
+<span class="type">Span</span>&lt;<span class="type">FloatInterval</span>&gt; inBoxes = <span class="kw">stackalloc</span> <span class="type">FloatInterval</span>[] { <span class="kw">new</span>(<span class="num">0f</span>, <span class="num">63f</span>), <span class="kw">new</span>(<span class="num">0f</span>, <span class="num">63f</span>), <span class="kw">new</span>(<span class="num">0f</span>, <span class="num">63f</span>) };
+<span class="type">Span</span>&lt;<span class="type">FloatInterval</span>&gt; outBoxes = <span class="kw">stackalloc</span> <span class="type">FloatInterval</span>[compiled.OutputCount];
+compiled.EvaluateBoxIntervals(originX, originY, originZ, inBoxes, outBoxes);
+
+<span class="comment">// 2D / 3D grids (Planar default, Interleaved, or separate per-output buffers)</span>
+compiled.Fill(flatBuffer, <span class="kw">in</span> region3D, <span class="type">GraphDataLayout2</span>.Planar, <span class="type">NoiseBackend2</span>.Auto);
+compiled.FillInterleaved(interleavedBuffer, <span class="kw">in</span> region3D);
+compiled.FillPlanar(elevBuf, moistureBuf, <span class="kw">in</span> region2D); <span class="comment">// zero-alloc 2-output overload</span>
+
+<span class="comment">// Multi-region parallel batch</span>
+compiled.FillBatch(regionsSpan, destinationMemoriesSpan);
+
+<span class="comment">// Arbitrary points: local float relative to planetary origin, planetary double, or M-channel records</span>
+compiled.FillPoints3D(xsF, ysF, zsF, outBuf, originX, originY, originZ);
+compiled.FillPoints3D(xsD, ysD, zsD, outBuf);
+compiled.FillPoints(flatInputs, flatOutputs, sampleCount,
+    inputLayout: <span class="type">GraphDataLayout2</span>.Planar, outputLayout: <span class="type">GraphDataLayout2</span>.Interleaved);</code></pre>
+          </div>
+        </section>
+
+        <section class="doc-section" id="fn2-voxtree">
+          <h2 id="fn2-voxtree-heading">Top-Down <code>Tree64&lt;ushort&gt;</code> Compilation (Voxtree64Compiler)</h2>
+          <p><code>Tedd.FastNoise2.Voxtree.Voxtree64Compiler</code> builds word-aligned <code>Tedd.Voxtree.Tree64&lt;ushort&gt;</code> sparse voxel trees directly from compiled graphs without ever allocating or filling a dense <code>ushort[side&sup3;]</code> voxel array. Interval bounds prune uniform sky, deep stone, and uniform ocean subcubes in O(1) at the root, <code>16&sup3;</code>, or <code>4&sup3;</code> level, evaluating only surface-crossing leaf bricks with compiled 64-voxel AVX2 kernels and SIMD stream compaction.</p>
+
+          <div class="table-shell" role="region" aria-label="Voxtree64Compiler methods" tabindex="0">
+            <table>
+              <thead><tr><th>Pipeline &amp; Method</th><th>Inputs &amp; Behavior</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><code>CompileVolume</code><br><code>TryCompileVolume</code></td>
+                  <td>Takes a single 3D <code>materialGraph</code> (inputs <code>0=X, 1=Y, 2=Z</code>; output <code>0</code> = <code>ushort</code> material ID, <code>0</code> = air). Automatically uses 2D-in-3D column hoisting when available (<code>levels</code> 3..9). Overloads write to a new <code>Tree64&lt;ushort&gt;</code>, a caller-owned <code>Span&lt;byte&gt;</code>, or a caller-owned <code>Span&lt;uint&gt;</code> (e.g. mapped VRAM).</td>
+                </tr>
+                <tr>
+                  <td><code>CompileTerrain</code><br><code>TryCompileTerrain</code></td>
+                  <td>Explicit staged pipeline: takes a 2D <code>columnGraph</code> (inputs <code>0=X, 1=Z</code>; <code>K &ge; 1</code> outputs) + a 3D <code>voxelGraph</code> (inputs <code>0=X, 1=Y, 2=Z, 3..3+K-1</code> = column outputs; output <code>0</code> = material ID). Evaluates the 2D column grid once in AVX2, builds a 2&times;2 min/max interval pyramid, and prunes top-down (supports <code>levels</code> 0..9, up to 512&sup3;).</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p>Pass <code>minLeafLevel &gt; 0</code> to compile coarse LOD chunks directly into the same <code>Tree64&lt;ushort&gt;</code> binary layout: <code>minLeafLevel = 0</code> emits <code>1&sup3;</code> voxels, <code>minLeafLevel = 2</code> emits <code>4&sup3;</code> leaves (typically ~37&times; smaller and ~80&times; faster than dense octree builds), and <code>minLeafLevel = 4</code> emits <code>16&sup3;</code> leaves.</p>
+
+          <div class="code-block">
+            <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> Zero-allocation staged column + voxel Tree64 compilation</span><button type="button" class="code-copy-btn">Copy</button></div>
+            <pre><code><span class="kw">using</span> <span class="type">Tedd.FastNoise2</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise2.Procedural</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise2.Voxtree</span>;
+<span class="kw">using</span> <span class="type">Tedd.Voxtree</span>;
+
+<span class="comment">// Stage 1: 2D column graph (inputs 0=X, 1=Z -> outputs: [0]=surfaceHeight, [1]=snowLine)</span>
+<span class="kw">var</span> cg = <span class="kw">new</span> <span class="type">ProceduralGraph2</span>();
+<span class="kw">var</span> (cx, cz) = (cg.Input(<span class="num">0</span>), cg.Input(<span class="num">1</span>));
+<span class="kw">var</span> baseH = cg.Noise2D(<span class="kw">new</span> <span class="type">FastNoiseGenerator2</span>(<span class="num">11</span>) { FractalType = <span class="type">FractalType2</span>.FBm, Frequency = <span class="num">0.002f</span>, Octaves = <span class="num">5</span> }, cx, cz);
+<span class="kw">var</span> ridge = cg.Noise2D(<span class="kw">new</span> <span class="type">FastNoiseGenerator2</span>(<span class="num">22</span>) { NoiseType = <span class="type">NoiseType2</span>.Simplex, FractalType = <span class="type">FractalType2</span>.Ridged, Frequency = <span class="num">0.005f</span>, Octaves = <span class="num">4</span> }, cx, cz);
+<span class="kw">var</span> surfaceH = cg.Constant(<span class="num">40f</span>) + baseH * cg.Constant(<span class="num">22f</span>) + cg.Max(cg.Constant(<span class="num">0f</span>), ridge) * cg.Constant(<span class="num">30f</span>);
+<span class="kw">var</span> snowLine = cg.Constant(<span class="num">62f</span>) + baseH * cg.Constant(<span class="num">8f</span>);
+<span class="type">CompiledGraph2</span> columnGraph = cg.Compile(surfaceH, snowLine);
+
+<span class="comment">// Stage 2: 3D voxel graph (inputs 0=X, 1=Y, 2=Z, 3=surfaceHeight, 4=snowLine -> material)</span>
+<span class="kw">var</span> vg = <span class="kw">new</span> <span class="type">ProceduralGraph2</span>();
+<span class="kw">var</span> (vx, vy, vz, vh, vSnow) = (vg.Input(<span class="num">0</span>), vg.Input(<span class="num">1</span>), vg.Input(<span class="num">2</span>), vg.Input(<span class="num">3</span>), vg.Input(<span class="num">4</span>));
+<span class="kw">var</span> cave = vg.Noise3D(<span class="kw">new</span> <span class="type">FastNoiseGenerator2</span>(<span class="num">33</span>) { NoiseType = <span class="type">NoiseType2</span>.Simplex, Frequency = <span class="num">0.03f</span>, Octaves = <span class="num">2</span> }, vx, vy, vz);
+<span class="kw">var</span> solid = vg.And(vg.LessThanOrEqual(vy, vh), vg.LessThan(cave, vg.Constant(<span class="num">0.42f</span>)));
+<span class="kw">var</span> topMat = vg.Select(vg.GreaterThanOrEqual(vy, vSnow), vg.Material(<span class="num">3</span>), vg.Material(<span class="num">2</span>));
+<span class="kw">var</span> rockOrTop = vg.Select(vg.GreaterThan(vy, vh - vg.Constant(<span class="num">2f</span>)), topMat, vg.Material(<span class="num">1</span>));
+<span class="type">CompiledGraph2</span> voxelGraph = vg.Compile(vg.Select(solid, rockOrTop, vg.Material(<span class="num">0</span>)));
+
+<span class="comment">// Write directly into a caller-owned 32-bit word buffer (zero result allocation)</span>
+<span class="type">uint</span>[] wordBuf = <span class="kw">new uint</span>[<span class="type">Tree64</span>&lt;<span class="type">ushort</span>&gt;.GetMaximumSize(levels: <span class="num">6</span>) / <span class="num">4</span>];
+<span class="type">bool</span> ok = <span class="type">Voxtree64Compiler</span>.TryCompileTerrain(
+    columnGraph, voxelGraph, levels: <span class="num">6</span>,
+    originX: <span class="num">0.0</span>, originY: <span class="num">0.0</span>, originZ: <span class="num">0.0</span>,
+    destinationWords: wordBuf, <span class="kw">out int</span> wordsWritten,
+    step: <span class="num">1f</span>, minLeafLevel: <span class="num">0</span>, parallel: <span class="kw">true</span>);</code></pre>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- CHAPTER 3: TEDD.FASTNOISE2.GPU (VULKAN)                          -->
+        <!-- ================================================================ -->
+        <section class="doc-section" id="fn2-gpu-producers">
+          <p class="doc-chapter-tag">Tedd.FastNoise2.Gpu <span class="pkg-pill v2-gpu">v2.0 Vulkan</span></p>
+          <h2 id="fn2-gpu-producers-heading">VulkanNoiseProducer2 &amp; VulkanGraphProducer2</h2>
+          <p><code>Tedd.FastNoise2.Gpu</code> compiles pure-<code>FP32</code> GLSL 450 compute shaders with Shaderc (<code>-O3</code> fast-math, no <code>shaderFloat64</code>) that operate directly on caller-owned Vulkan devices, command buffers, and storage buffers. Producers never submit command buffers or block on fences; every <code>Record*</code> call inserts its required transfer-to-compute and compute-to-read memory barriers.</p>
+
+          <h3><code>VulkanNoiseProducer2</code> — Dynamic 3D Noise Fields</h3>
+          <p>Use <code>VulkanNoiseProducer2</code> when noise parameters change dynamically at runtime without recompiling a pipeline. It uploads per-octave <code>GpuOctaveFrameStd430</code> descriptors (<code>RequiredFrameBufferBytes = 1,280</code> bytes; requires <code>StorageBuffer | TransferDst</code>) via <code>vkCmdUpdateBuffer</code> and dispatches <code>RecordNoise3D(cmd, binding, generator, in region)</code> into an X-fastest <code>float32</code> output buffer.</p>
+
+          <h3><code>VulkanGraphProducer2</code> — Constant-Baked Graphs &amp; Multi-Region Batches</h3>
+          <p><code>VulkanGraphProducer2</code> compiles a <code>CompiledGraph2</code> (or <code>NoiseStack2.CompileGraph2D/3D</code>) once at construction into constant-baked, loop-unrolled SPIR-V where seeds, noise types, fractal shapers, folded affine matrices, and octave amplitudes are compile-time constants. Only 32-byte per-octave <code>OctaveOrigin</code> structs are uploaded per dispatch.</p>
+          <ul>
+            <li><strong>Single-dispatch multi-region batching:</strong> <code>RecordGridBatch2D</code> and <code>RecordGridBatch3D</code> fill an entire batch of chunks (e.g. 64&times;<code>64&sup3;</code>) in one Vulkan dispatch with a single shared upload barrier.</li>
+            <li><strong>Automatic Y-tiled column hoisting:</strong> when the graph contains Y-invariant 2D subgraphs (<code>UsesColumnHoisting == true</code>), the generated shader evaluates 2D layers once per <code>(X, Z)</code> tile in GPU registers and reuses them across a vertical Y strip.</li>
+            <li><strong>Arbitrary point batches &amp; layouts:</strong> <code>BindPoints</code> + <code>RecordPoints</code> evaluates flat multi-channel buffers in any combination of <code>GraphDataLayout2.Planar</code> or <code>Interleaved</code>.</li>
+            <li><strong>Offline shader inspection:</strong> call static <code>GenerateGridShaderSource</code>, <code>GeneratePointsShaderSource</code>, <code>CompileGridShader</code>, or <code>CompilePointsShader</code> without a Vulkan device.</li>
+          </ul>
+
+          <div class="code-block">
+            <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> Multi-chunk 3D graph batch on Vulkan (VulkanGraphProducer2)</span><button type="button" class="code-copy-btn">Copy</button></div>
+            <pre><code><span class="kw">using</span> <span class="type">Tedd.FastNoise2</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise2.Gpu</span>;
+
+<span class="kw">using var</span> graphGpu = <span class="kw">new</span> <span class="type">VulkanGraphProducer2</span>(
+    vk, device, compiledGraph,
+    outputLayout: <span class="type">GraphDataLayout2</span>.Planar);
+
+<span class="type">int</span> chunkCount = <span class="num">64</span>;
+<span class="type">ulong</span> origBytes = graphGpu.RequiredOriginBytes(chunkCount);       <span class="comment">// StorageBuffer | TransferDst</span>
+<span class="type">ulong</span> hdrBytes  = <span class="type">VulkanGraphProducer2</span>.RequiredChunkHeaderBytes(chunkCount); <span class="comment">// StorageBuffer | TransferDst</span>
+<span class="type">ulong</span> outBytes  = graphGpu.RequiredOutputBytes((<span class="type">long</span>)chunkCount * <span class="num">64</span> * <span class="num">64</span> * <span class="num">64</span>); <span class="comment">// StorageBuffer</span>
+
+<span class="kw">using var</span> binding = graphGpu.BindGrid(
+    originBuf, origBytes, headerBuf, hdrBytes, outputBuf, outBytes);
+
+<span class="comment">// Evaluates all 64 chunks in a single GPU dispatch (~0.298 ms on RTX 4090 = 56.4 GVox/s)</span>
+graphGpu.RecordGridBatch3D(commandBuffer, binding, regionsSpan);</code></pre>
+          </div>
+        </section>
+
+        <section class="doc-section" id="fn2-gpu-tree64">
+          <h2 id="fn2-gpu-tree64-heading">Wave-Batched GPU Tree64 Generation (VulkanTree64Producer)</h2>
+          <p><code>VulkanTree64Producer</code> compiles any single-output 3D <code>CompiledGraph2</code> into a zero-CPU-roundtrip, indirect multi-level Vulkan compute pipeline that constructs valid, compacted <code>Tedd.Voxtree.Tree64&lt;ushort&gt;</code> packets directly in VRAM (supporting <code>levels</code> 1..8, i.e., <code>2&sup3;</code> through <code>256&sup3;</code>).</p>
+
+          <h3>Pipeline Stages (All GPU-Side via <code>vkCmdDispatchIndirect</code>)</h3>
+          <ol>
+            <li><strong>Init &amp; O(1) root envelope check:</strong> evaluates the whole-chunk interval envelope; empty sky or uniform solid chunks collapse immediately with zero further workgroups.</li>
+            <li><strong>Optional 2D column prepass:</strong> when the graph has hoistable 2D subgraphs (1..8 channels) and <code>colSide &ge; 32</code>, evaluates all 2D columns once into scratch memory.</li>
+            <li><strong>Top-down indirect evaluation:</strong> steps 2 tree levels at a time (<code>rootShift &rarr; minLeafLevel</code>), using generated GLSL interval arithmetic to prune empty/uniform sub-cubes and enqueue only mixed children.</li>
+            <li><strong>Bottom-up collapse &amp; live compaction:</strong> collapses uniform/empty subtrees bottom-up and compacts live nodes and packed <code>ushort</code> values (~2.8&times; smaller VRAM footprint).</li>
+            <li><strong>Packet finalization:</strong> emits a self-contained <code>Tree64&lt;ushort&gt;</code> Binary Format <code>V1</code> or <code>V2</code> packet ready for immediate GPU raytracing or host persistence.</li>
+          </ol>
+
+          <div class="table-shell" role="region" aria-label="VulkanTree64Producer buffers and helpers" tabindex="0">
+            <table>
+              <thead><tr><th>Buffer / Helper</th><th>Required Usage / Purpose</th></tr></thead>
+              <tbody>
+                <tr><td><code>frameBuffer</code></td><td><code>StorageBuffer | TransferDst</code> — size <code>producer.RequiredFrameBytes</code> (32 B per octave origin).</td></tr>
+                <tr><td><code>scratchBuffer</code></td><td><code>StorageBuffer | IndirectBuffer</code> — size <code>VulkanTree64Producer.RequiredScratchBytes(levels, out maxNodes, out maxValues)</code>.</td></tr>
+                <tr><td><code>outputBuffer</code></td><td><code>StorageBuffer</code> — size <code>VulkanTree64Producer.RequiredOutputBytes(levels, formatVersion)</code>.</td></tr>
+                <tr><td><code>Record(...)</code></td><td>Generates one chunk (<code>levels</code>, <code>originX/Y/Z</code>, <code>step</code>, <code>minLeafLevel</code>). Zero heap allocations for &le; 32 octaves via <code>[InlineArray(32)]</code>.</td></tr>
+                <tr><td><code>RecordBatch(...)</code></td><td>Interleaves a span of <code>Binding</code> + <code>Tree64ChunkRequest(OriginX, OriginY, OriginZ, Step, MinLeafLevel)</code> across each tree depth so all chunks share one pipeline bind and one barrier per level (e.g. 12 barriers instead of 768 for 64 chunks).</td></tr>
+                <tr><td><code>ReadEncodedByteLength</code></td><td>Computes exact valid byte length from the first 4 header words of a GPU-written Format V1 or V2 packet.</td></tr>
+                <tr><td><code>ReadTrustedSpan</code> / <code>ReadTrustedTree</code></td><td>Creates a zero-copy <code>Tree64Span&lt;ushort&gt;</code> or owned <code>Tree64&lt;ushort&gt;</code> with O(1) header checks instead of an O(nodes+values) topology walk.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout note">
+            <span class="callout-title">Binary Format V1 vs Format V2</span>
+            <p>Pass <code>Tree64FormatVersion.V2</code> to the <code>VulkanTree64Producer</code> constructor for the compact v2 layout: 32-byte aligned internal nodes and 16-byte leaf-only nodes with zero extra header reads during raytracing. Format V2 chunks are typically ~7% smaller than V1 at LOD 0 and work directly with both <code>Tedd.Voxtree</code> 3.5+ and <code>VulkanTree64SceneRenderer</code>.</p>
+          </div>
+        </section>
+
+        <section class="doc-section" id="fn2-gpu-raytracing">
+          <h2 id="fn2-gpu-raytracing-heading">GPU Tree64 Raytracing &amp; Multi-Chunk Scene Renderer</h2>
+          <p><code>Tedd.FastNoise2.Gpu</code> includes two compute raytracers that traverse the exact same <code>Tree64&lt;ushort&gt;</code> binary words produced either by <code>VulkanTree64Producer</code> or uploaded from CPU <code>Tree64&lt;ushort&gt;.AsWords()</code>.</p>
+
+          <h3>Single-Chunk Batch Raytracer (<code>VulkanTree64RayTracer</code>)</h3>
+          <p>Traces arbitrary ray batches against a single GPU-resident <code>Tree64&lt;ushort&gt;</code> buffer. Each input is a 32-byte <code>GpuRayQuery</code> (<code>Origin</code>, <code>MaxDistance</code>, <code>Direction</code>); each output is a 16-byte <code>GpuRayHitResult</code> matching <code>Tedd.Voxtree.Tree64RayHit&lt;ushort&gt;</code> with decoded properties <code>Hit</code>, <code>Distance</code>, <code>Material</code>, <code>LodLevel</code>, <code>X</code>/<code>Y</code>/<code>Z</code>, <code>NormalX</code>/<code>Y</code>/<code>Z</code>, and <code>Steps</code>. Call <code>Bind(treeBuf, ..., rayBuf, ..., hitBuf, ...)</code> and <code>RecordRays(cmd, binding, rayCount)</code>. You can also embed <code>VulkanTree64RayTracer.Tree64TraversalGlsl</code> inside custom shaders.</p>
+
+          <h3>Multi-Chunk Arena Scene Renderer (<code>VulkanTree64SceneRenderer</code>)</h3>
+          <p>Renders an entire 3D grid of chunks (<code>gridX &times; gridY &times; gridZ</code>) packed into a single contiguous VRAM <code>Tree64</code> arena, indexed by a flat <code>GpuSceneChunkEntry[]</code> directory (16 bytes / 1 <code>uvec4</code> per chunk slot, indexed as <code>cx + gridX * (cy + gridY * cz)</code>).</p>
+
+          <div class="table-shell" role="region" aria-label="GpuSceneChunkEntry factory methods and flags" tabindex="0">
+            <table>
+              <thead><tr><th><code>GpuSceneChunkEntry</code> Member</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td><code>GpuSceneChunkEntry.Empty</code></td><td>Sentinel (<code>0xFFFFFFFF</code>): ray skips the entire chunk with zero VRAM arena reads.</td></tr>
+                <tr><td><code>GpuSceneChunkEntry.Uniform(mat, levels)</code></td><td>Uniform solid chunk: immediate surface hit on entry with zero VRAM arena reads.</td></tr>
+                <tr><td><code>FromEncodedPacket(arenaWordOffset, words)</code></td><td><strong>Recommended.</strong> Scans the encoded Format V1 or V2 packet via branch-and-bound to compute the exact 1-voxel-tight occupied sub-AABB, so rays passing through empty air inside a partially occupied chunk skip VRAM reads completely.</td></tr>
+                <tr><td><code>FromEncodedHeader(arenaWordOffset, headerWords)</code></td><td>Fast O(1) entry creation from just the first 4 header words using full-chunk bounds.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p><code>VulkanTree64SceneRenderer</code> offers two modes:</p>
+          <ul>
+            <li><strong>Direct GPU camera rendering (<code>BindCameraOutput</code> + <code>RecordRenderCamera</code>):</strong> generates camera rays from push constants in 8&times;8 coherent 2D tiles—zero CPU ray generation and zero ray-buffer uploads—and writes shaded RGBA8 pixels directly to an output buffer. When <code>chunkLevels == 6</code> (<code>64&sup3;</code> chunks) and <code>camera.Flags == 0</code>, it automatically selects a zero-local-memory, register-resident 3-level nested <code>4&times;4&times;4</code> DDA shader (<code>0.302 ms</code> GPU at 1080p for 512 chunks on an RTX 4090). Set <code>camera.Flags = 1u</code> to trace directional sun shadows per pixel (<code>0.457 ms</code> GPU). Built-in material shading maps <code>1</code> = stone, <code>2</code> = grass, <code>3</code> = snow, <code>4</code> = sand, <code>5</code> = water, plus distance fog.</li>
+            <li><strong>Arbitrary multi-chunk ray batching (<code>BindRayBatch</code> + <code>RecordRayBatch</code>):</strong> takes caller-supplied <code>GpuRayQuery[]</code> and writes <code>GpuRayHitResult[]</code> across the full chunk grid for custom lighting, visibility queries, or physics raycasts.</li>
+          </ul>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- CHAPTER 4: TEDD.FASTNOISE (v1 BIT-EXACT CPU)                     -->
+        <!-- ================================================================ -->
+        <section class="doc-section" id="v1-generator">
+          <p class="doc-chapter-tag">Tedd.FastNoise <span class="pkg-pill v1">v1.0 Bit-Exact CPU</span></p>
+          <h2 id="v1-generator-heading">NoiseGenerator &amp; Bulk Fills (v1)</h2>
+          <p><code>Tedd.FastNoise.NoiseGenerator</code> mirrors FastNoiseLite 1.1.1's settings and defaults while executing bulk fills across scalar, SIMD (<code>Vector&lt;T&gt;</code> + specialized AVX2 kernels), and an L3-cache-domain-aware parallel work pool. Once configured, a <code>NoiseGenerator</code> instance may be safely sampled concurrently by any number of threads (do not mutate properties during sampling).</p>
+
+          <h3>Sampling &amp; Fill Methods</h3>
+          <div class="table-shell" role="region" aria-label="NoiseGenerator sampling methods" tabindex="0">
+            <table>
+              <thead><tr><th>Method</th><th>Behavior &amp; Use Case</th></tr></thead>
+              <tbody>
+                <tr><td><code>GetNoise(float x, float y[, float z])</code></td><td>Single-point scalar sample in roughly <code>[-1, 1]</code>. Ignores <code>Lod</code>.</td></tr>
+                <tr><td><code>GetNoise(xs, ys[, zs], dst, backend)</code></td><td>Span-based arbitrary point batch. Bit-identical to single-point sampling. Uses masked AVX loads/stores for short 1–7 point 3D <code>OpenSimplex2</code> batches; 3D batches also support <code>NoiseBackend.Parallel</code> when <code>xs.Length &ge; ParallelThreshold</code>.</td></tr>
+                <tr><td><code>Fill(dst, in GridRegion2D/3D, backend)</code></td><td>Zero-allocation X-fastest grid/volume fill respecting <code>Lod</code>. Primary high-throughput API.</td></tr>
+                <tr><td><code>Create(in GridRegion2D/3D, backend)</code></td><td>Allocates a <code>float[region.SampleCount]</code> array and fills it.</td></tr>
+                <tr><td><code>CreateRequest(in GridRegion2D/3D)</code></td><td>Captures a validated, LOD-resolved <code>NoiseFillRequest2D</code> / <code>NoiseFillRequest3D</code> for <code>VulkanNoiseProducer</code> or custom accelerators.</td></tr>
+                <tr><td><code>DomainWarp(ref float x, ref float y[, ref float z])</code></td><td>Displaces coordinates in-place using <code>DomainWarpType</code> and <code>DomainWarpAmplitude</code> (supports <code>DomainWarpProgressive</code> and <code>DomainWarpIndependent</code> fractals).</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Settings &amp; Defaults</h3>
+          <div class="table-shell" role="region" aria-label="NoiseGenerator properties and defaults" tabindex="0">
+            <table>
+              <thead><tr><th>Property</th><th>Default</th><th>Notes</th></tr></thead>
+              <tbody>
+                <tr><td><code>Seed</code></td><td><code>1337</code></td><td>32-bit seed.</td></tr>
+                <tr><td><code>Frequency</code></td><td><code>0.01f</code></td><td>Cycles per world unit (wavelength = <code>1 / Frequency</code>).</td></tr>
+                <tr><td><code>NoiseType</code></td><td><code>OpenSimplex2</code></td><td><code>OpenSimplex2</code>, <code>OpenSimplex2S</code>, <code>Cellular</code>, <code>Perlin</code>, <code>ValueCubic</code>, <code>Value</code>.</td></tr>
+                <tr><td><code>RotationType3D</code></td><td><code>None</code></td><td><code>None</code>, <code>ImproveXYPlanes</code>, <code>ImproveXZPlanes</code> (use <code>ImproveXZPlanes</code> for Y-up worlds).</td></tr>
+                <tr><td><code>FractalType</code></td><td><code>None</code></td><td><code>None</code>, <code>FBm</code>, <code>Ridged</code>, <code>PingPong</code>, <code>DomainWarpProgressive</code>, <code>DomainWarpIndependent</code>.</td></tr>
+                <tr><td><code>Octaves</code> / <code>Lacunarity</code> / <code>Gain</code></td><td><code>3</code> / <code>2f</code> / <code>0.5f</code></td><td>Octaves &ge; 1; standard fractal parameters.</td></tr>
+                <tr><td><code>WeightedStrength</code></td><td><code>0f</code></td><td>Biases octave amplitude by previous octave (<code>[0, 1]</code>).</td></tr>
+                <tr><td><code>PingPongStrength</code></td><td><code>2f</code></td><td>Fold count for <code>FractalType.PingPong</code>.</td></tr>
+                <tr><td><code>CellularDistanceFunction</code></td><td><code>EuclideanSq</code></td><td><code>Euclidean</code>, <code>EuclideanSq</code>, <code>Manhattan</code>, <code>Hybrid</code>.</td></tr>
+                <tr><td><code>CellularReturnType</code></td><td><code>Distance</code></td><td><code>CellValue</code>, <code>Distance</code>, <code>Distance2</code>, <code>Distance2Add</code>, <code>Distance2Sub</code>, <code>Distance2Mul</code>, <code>Distance2Div</code>.</td></tr>
+                <tr><td><code>CellularJitter</code></td><td><code>1f</code></td><td>Feature-point wander within each cell (<code>[0, 1]</code>).</td></tr>
+                <tr><td><code>DomainWarpType</code> / <code>DomainWarpAmplitude</code></td><td><code>OpenSimplex2</code> / <code>1f</code></td><td><code>OpenSimplex2</code>, <code>OpenSimplex2Reduced</code>, <code>BasicGrid</code>.</td></tr>
+                <tr><td><code>Lod</code></td><td><code>LodPolicy.Disabled</code></td><td>Off by default for exact FastNoiseLite equivalence at any step.</td></tr>
+                <tr><td><code>ParallelThreshold</code></td><td><code>16384</code></td><td>Sample count threshold for <code>NoiseBackend.Auto</code> / <code>Parallel</code>.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="doc-section" id="v1-algorithms">
+          <h2 id="v1-algorithms-heading">Algorithms, Fractals &amp; Domain Warp (v1)</h2>
+          <p>Every v1 algorithm is verified bit-for-bit against a vendored FastNoiseLite oracle in <code>CompatibilityTests</code>:</p>
+          <ul>
+            <li><strong><code>OpenSimplex2</code>:</strong> isotropic simplex-lattice gradient noise; best general default for 3D density fields.</li>
+            <li><strong><code>OpenSimplex2S</code>:</strong> smoother expanded simplex kernel. Bulk <code>Fill</code> and span <code>GetNoise</code> batches accelerate on AVX2 (branchless 2D and <code>VPTEST</code> corner-skipping 3D, bit-exact to scalar); compiled <code>NoiseStack</code> layers containing <code>OpenSimplex2S</code> remain scalar.</li>
+            <li><strong><code>Perlin</code>:</strong> classic cubic-lattice gradient noise with gather-free AVX2 gradients and 3D Y-band Z-slab caching.</li>
+            <li><strong><code>Value</code> &amp; <code>ValueCubic</code>:</strong> Hermite and 4<sup>n</sup>-point cubic lattice value noise (64 points per 3D sample for <code>ValueCubic</code>, amortized via 4-plane Y-stencils in parallel fills).</li>
+            <li><strong><code>Cellular</code>:</strong> full Worley distance fields with 4 distance metrics and 7 return types (e.g. <code>Distance2Sub</code> for cracks/caves, <code>CellValue</code> for flat biome IDs).</li>
+          </ul>
+          <p><strong>Domain warping:</strong> call <code>warpNoise.DomainWarp(ref x, ref y)</code> or <code>DomainWarp(ref x, ref y, ref z)</code> before sampling your terrain generator. Domain warp currently executes per point via the reference kernel (no bulk fill warp loop yet).</p>
+        </section>
+
+        <section class="doc-section" id="v1-stacks-lod">
+          <h2 id="v1-stacks-lod-heading">NoiseStack, CompiledNoiseStack &amp; LodPolicy (v1)</h2>
+          <p><code>NoiseStack</code> fuses multiple <code>NoiseLayer</code> definitions into a single immutable, thread-safe <code>CompiledNoiseStack</code>. Rather than allocating intermediate buffers per layer, a fill evaluates every active layer against coordinates held in SIMD registers and blends into a register-resident accumulator using 16 KiB L1 slabs—resulting in a single write per output sample.</p>
+          <ul>
+            <li><strong>Blend modes (<code>LayerBlend</code>):</strong> <code>Add</code>, <code>Subtract</code>, <code>Multiply</code>, <code>Min</code>, <code>Max</code>, <code>Replace</code>, <code>Lerp</code> (using <code>BlendFactor</code>). The first layer to survive LOD culling initializes the accumulator.</li>
+            <li><strong>Masking tip:</strong> to use a <code>[-1, 1]</code> noise layer with <code>LayerBlend.Multiply</code> as a <code>[0, 1]</code> mask, set <code>Amplitude = 0.5f</code> and <code>Offset = 0.5f</code>.</li>
+            <li><strong>Inspection:</strong> check <code>compiled.IsVectorised</code> (false if any layer is <code>OpenSimplex2S</code>) and call <code>compiled.DescribeActiveLayers(step)</code> to verify which layers and octave counts remain active at any zoom level.</li>
+          </ul>
+
+          <div class="code-block">
+            <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> Compiled NoiseStack with layer &amp; octave LOD culling (v1)</span><button type="button" class="code-copy-btn">Copy</button></div>
+            <pre><code><span class="kw">using</span> <span class="type">Tedd.FastNoise</span>;
+
+<span class="kw">var</span> stack = <span class="kw">new</span> <span class="type">NoiseStack</span>
+{
+    Lod = <span class="type">LodPolicy</span>.Automatic <span class="kw">with</span> { CullLayers = <span class="kw">true</span>, NyquistFactor = <span class="num">2f</span> },
+};
+
+stack.Add(<span class="kw">new</span> <span class="type">NoiseLayer</span>
+{
+    Source = <span class="kw">new</span> <span class="type">NoiseGenerator</span>(<span class="num">1</span>) { Frequency = <span class="num">0.0002f</span>, FractalType = <span class="type">FractalType</span>.FBm, Octaves = <span class="num">4</span> },
+    FeatureSize = <span class="num">2000f</span>,
+    Name = <span class="str">"continents"</span>,
+});
+
+stack.Add(<span class="kw">new</span> <span class="type">NoiseLayer</span>
+{
+    Source = <span class="kw">new</span> <span class="type">NoiseGenerator</span>(<span class="num">2</span>) { Frequency = <span class="num">0.002f</span>, FractalType = <span class="type">FractalType</span>.Ridged, Octaves = <span class="num">5</span> },
+    Blend = <span class="type">LayerBlend</span>.Add,
+    Amplitude = <span class="num">0.4f</span>,
+    FeatureSize = <span class="num">200f</span>,
+    Name = <span class="str">"mountains"</span>,
+});
+
+<span class="type">CompiledNoiseStack</span> world = stack.Compile();
+<span class="kw">foreach</span> (<span class="type">string</span> desc <span class="kw">in</span> world.DescribeActiveLayers(step: <span class="num">256f</span>))
+    <span class="type">Console</span>.WriteLine(desc);
+
+world.Fill(heights, <span class="kw">new</span> <span class="type">GridRegion2D</span>(<span class="num">0</span>, <span class="num">0</span>, <span class="num">512</span>, <span class="num">512</span>, Step: <span class="num">1f</span>));</code></pre>
+          </div>
+        </section>
+
+        <section class="doc-section" id="v1-procedural">
+          <h2 id="v1-procedural-heading">Typed ProceduralGraph &amp; Footprint Geometry (v1)</h2>
+          <p><code>Tedd.FastNoise.Procedural.ProceduralGraph</code> builds strictly typed mathematical programs supporting <code>ProceduralType.Float32</code>, <code>Float64</code>, <code>Int32</code>, <code>UInt32</code>, and <code>Bool</code>. Unlike fast-math compilers, it preserves explicit IEEE operand order and precision boundaries without reassociation or FMA contraction.</p>
+          <ul>
+            <li><strong>Operations:</strong> arithmetic (<code>Add</code>, <code>Subtract</code>, <code>Multiply</code>, <code>Divide</code>, <code>Min</code>, <code>Max</code>, <code>Abs</code>, <code>Floor</code>, <code>Sqrt</code>, <code>Pow</code>, <code>Negate</code>), comparisons, Boolean logic, bitwise ops (<code>BitAnd</code>, <code>BitOr</code>, <code>BitXor</code>, <code>ShiftLeft</code>, <code>ShiftRight</code>), <code>Convert</code>, <code>Select</code> (constant conditions prune dead branches), <code>Clamp</code>, <code>Lerp</code>, <code>SmoothStep</code>, deterministic <code>Hash(uint32)</code>, clamped constant <code>Lookup(table, int32Index)</code>, <code>Noise2D</code>/<code>Noise3D</code>, and <code>Stack2D</code>/<code>Stack3D</code> (importing a <code>CompiledNoiseStack</code> at a fixed LOD step).</li>
+            <li><strong>Execution:</strong> <code>Compile(params ProceduralValue[])</code> produces a thread-safe <code>CompiledProceduralGraph</code> with <code>Evaluate(ReadOnlySpan&lt;double&gt;, Span&lt;double&gt;)</code> and interleaved bulk <code>Fill(inputs, outputs, sampleCount, backend)</code>.</li>
+            <li><strong>Footprint geometry (<code>ProceduralGeometry</code>):</strong> extension methods <code>IntersectsBox</code> and <code>IntersectsBoxShell</code> test positive-volume overlap between a half-open voxel footprint <code>[min, max)</code> and solid boxes or hollow box shells—preserving thin walls between coarse LOD sample centers across scalar, SIMD, and GPU kernels.</li>
+          </ul>
+
+          <div class="code-block">
+            <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> Typed ProceduralGraph with Lookup and IntersectsBoxShell (v1)</span><button type="button" class="code-copy-btn">Copy</button></div>
+            <pre><code><span class="kw">using</span> <span class="type">Tedd.FastNoise</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise.Procedural</span>;
+
+<span class="kw">var</span> noise = <span class="kw">new</span> <span class="type">NoiseGenerator</span>(<span class="num">1337</span>) { Frequency = <span class="num">0.003f</span>, FractalType = <span class="type">FractalType</span>.FBm, Octaves = <span class="num">4</span> };
+<span class="kw">var</span> g = <span class="kw">new</span> <span class="type">ProceduralGraph</span>();
+<span class="kw">var</span> x = g.Input(<span class="num">0</span>, <span class="type">ProceduralType</span>.Float32);
+<span class="kw">var</span> y = g.Input(<span class="num">1</span>, <span class="type">ProceduralType</span>.Float32);
+<span class="kw">var</span> z = g.Input(<span class="num">2</span>, <span class="type">ProceduralType</span>.Float32);
+<span class="kw">var</span> halfStep = g.Constant(<span class="num">0.5f</span>);
+
+<span class="comment">// Positive-volume voxel footprint overlap with a hollow shell box</span>
+<span class="kw">var</span> inWall = g.IntersectsBoxShell(
+    minimum: (x - halfStep, y - halfStep, z - halfStep),
+    maximum: (x + halfStep, y + halfStep, z + halfStep),
+    outerMinimum: (g.Constant(<span class="num">0f</span>), g.Constant(<span class="num">0f</span>), g.Constant(<span class="num">0f</span>)),
+    outerMaximum: (g.Constant(<span class="num">32f</span>), g.Constant(<span class="num">16f</span>), g.Constant(<span class="num">32f</span>)),
+    innerMinimum: (g.Constant(<span class="num">2f</span>), g.Constant(<span class="num">2f</span>), g.Constant(<span class="num">2f</span>)),
+    innerMaximum: (g.Constant(<span class="num">30f</span>), g.Constant(<span class="num">14f</span>), g.Constant(<span class="num">30f</span>)));
+
+<span class="kw">var</span> terrain = g.Noise3D(noise, x, y, z) * g.Constant(<span class="num">64f</span>) + g.Constant(<span class="num">32f</span>) - y;
+<span class="kw">var</span> mat = g.Select(inWall, g.Constant(<span class="num">4</span>), g.Select(g.GreaterThan(terrain, g.Constant(<span class="num">0f</span>)), g.Constant(<span class="num">1</span>), g.Constant(<span class="num">0</span>)));
+<span class="type">CompiledProceduralGraph</span> program = g.Compile(mat);
+
+<span class="type">Span</span>&lt;<span class="type">double</span>&gt; result = <span class="kw">stackalloc double</span>[<span class="num">1</span>];
+program.Evaluate(<span class="kw">stackalloc double</span>[] { <span class="num">1</span>, <span class="num">8</span>, <span class="num">10</span> }, result);</code></pre>
+          </div>
+        </section>
+
+        <section class="doc-section" id="v1-backends">
+          <h2 id="v1-backends-heading">Execution Backends, Determinism &amp; INoiseAccelerator (v1)</h2>
+          <p><code>NoiseBackend</code> defines a tested fallback chain: <code>Gpu &rarr; Parallel &rarr; Simd &rarr; Scalar</code>. Because every CPU kernel is written once generically over an operation interface and excludes fused multiply-add, <strong>every CPU backend produces bit-identical float32 arrays</strong> on x86 and ARM.</p>
+          <ul>
+            <li><strong>L3-aware <code>NoiseWorkPool</code>:</strong> discovers L3 cache domains (via <code>GetLogicalProcessorInformationEx</code> on Windows), confines shards to the last L3 CCD when it fits to avoid Core 0 DPCs and cross-CCD coherence traffic, partitions 3D grids by Y-bands for Z-slab reuse, and allocates zero bytes per dispatch.</li>
+            <li><strong><code>INoiseAccelerator</code> &amp; <code>NoiseAccelerator.Current</code>:</strong> optional process-wide host-buffer extension point for <code>NoiseBackend.Gpu</code>. Implement <code>IsAvailable</code>, <code>MinimumSampleCount</code>, <code>TryFill2D</code>, and <code>TryFill3D</code> (returning <code>false</code> to fall back cleanly to CPU). Register once at startup via <code>NoiseAccelerator.Current = myAccel;</code>. Note that device-resident producers in <code>Tedd.FastNoise.Gpu</code> use an explicit command-buffer API instead and do not register here.</li>
+          </ul>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- CHAPTER 5: TEDD.FASTNOISE.GPU (v1 VULKAN)                        -->
+        <!-- ================================================================ -->
+        <section class="doc-section" id="v1-gpu-noise">
+          <p class="doc-chapter-tag">Tedd.FastNoise.Gpu <span class="pkg-pill v1-gpu">v1.0 Vulkan Bricks</span></p>
+          <h2 id="v1-gpu-noise-heading">VulkanNoiseProducer &amp; 4&sup3; Voxel Bricks (v1)</h2>
+          <p><code>VulkanNoiseProducer</code> generates float32 fields (<code>RecordNoise</code>) and Forcecraft-compatible packed 4&sup3; voxel brick payloads (<code>RecordTerrain</code>) into caller-owned storage buffers without CPU readback.</p>
+          <ul>
+            <li><strong>Supported algorithms:</strong> <code>OpenSimplex2</code>, <code>Perlin</code>, and <code>Value</code> with <code>None</code>, <code>FBm</code>, <code>Ridged</code>, and <code>PingPong</code> fractals (1–128 octaves, all <code>RotationType3D</code> modes). Check programmatically with <code>VulkanNoiseProducer.Supports(noiseType, fractalType)</code>.</li>
+            <li><strong>Terrain density rule:</strong> <code>VoxelTerrainSettings(Height, Amplitude, VerticalScale, Color, Sky)</code> marks a cell solid where <code>noise * Amplitude + Height - worldY * VerticalScale &gt; 0</code>. Set <code>VerticalScale = 0</code> for thresholded 3D volumes. Cubic power-of-two sides from <code>8</code> through <code>256</code> are supported; reserve <code>VoxelTerrainSettings.RequiredBytes(side)</code> with <code>StorageBuffer | TransferDst</code> usage.</li>
+          </ul>
+
+          <div class="code-block">
+            <div class="code-bar"><span class="code-bar-title"><span class="code-lang">C#</span> VulkanNoiseProducer 4³ brick generation (v1 GPU)</span><button type="button" class="code-copy-btn">Copy</button></div>
+            <pre><code><span class="kw">using</span> <span class="type">Tedd.FastNoise</span>;
+<span class="kw">using</span> <span class="type">Tedd.FastNoise.Gpu</span>;
+
+<span class="kw">using var</span> producer = <span class="kw">new</span> <span class="type">VulkanNoiseProducer</span>(vk, physicalDevice, device);
+<span class="kw">var</span> noise = <span class="kw">new</span> <span class="type">NoiseGenerator</span>(<span class="num">1337</span>)
+{
+    NoiseType = <span class="type">NoiseType</span>.OpenSimplex2,
+    FractalType = <span class="type">FractalType</span>.FBm,
+    Frequency = <span class="num">0.003f</span>,
+    Octaves = <span class="num">6</span>,
+    Lod = <span class="type">LodPolicy</span>.Automatic,
+};
+
+<span class="type">int</span> side = <span class="num">32</span>;
+<span class="type">ulong</span> capacity = <span class="type">VoxelTerrainSettings</span>.RequiredBytes(side);
+<span class="kw">using var</span> output = producer.BindOutput(buffer, capacity);
+
+<span class="kw">var</span> request = noise.CreateRequest(<span class="kw">new</span> <span class="type">GridRegion3D</span>(worldX, worldY, worldZ, side, side, side, Step: <span class="num">8f</span>));
+producer.RecordTerrain(commandBuffer, output, request, <span class="kw">new</span> <span class="type">VoxelTerrainSettings</span>(Height: <span class="num">64</span>, Amplitude: <span class="num">96</span>));</code></pre>
+          </div>
+        </section>
+
+        <section class="doc-section" id="v1-gpu-graphs">
+          <h2 id="v1-gpu-graphs-heading">VulkanGraphProducer, TerrainProducer &amp; Shader Cache (v1)</h2>
+          <p>The v1 graph producers compile <code>CompiledProceduralGraph</code> programs into optimized GLSL/SPIR-V compute pipelines. Both require <code>shaderFloat64</code> enabled on the logical Vulkan device (declared explicitly via <code>shaderFloat64Enabled: true</code>). <code>Float64</code> power (<code>Pow</code>) is unsupported on GPU.</p>
+          <ul>
+            <li><strong><code>VulkanGraphProducer</code>:</strong> call <code>BindGridOutput</code> + <code>RecordGrid</code> to generate interleaved <code>double</code> outputs directly from world coordinates on GPU, or <code>Bind</code> + <code>Record</code> to transform records already in GPU buffers.</li>
+            <li><strong><code>VulkanGraphTerrainProducer</code>:</strong> pairs a 2D/datum <code>columnGraph</code> (inputs: datum XYZ) with a <code>voxelGraph</code> (inputs: column outputs followed by signed elevation; output: material palette index where <code>0</code> = air) for a cube face (<code>verticalAxis</code> 0..2, <code>upSign</code> &plusmn;1, <code>seaLevelRadius</code>) and a <code>uint[] paletteFaces</code> array (6 four-word faces per material). Optionally binds Z-fastest packed skylight bytes; with <code>skyIncludesHalo: true</code>, supply <code>(side + 2)&sup3;</code> raw skylight bytes and the shader derives occupied-cell exposure from the center + 6 axial neighbors.</li>
+            <li><strong><code>VulkanGraphShaderCache</code>:</strong> pass <code>new VulkanGraphShaderCache(cacheDir)</code> to either constructor to persist SHA-256 verified optimized SPIR-V across application restarts.</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="v1-gpu-layout">
+          <h2 id="v1-gpu-layout-heading">4&sup3; Brick Buffer Contract &amp; Vulkan Synchronization</h2>
+          <div class="table-shell" role="region" aria-label="Forcecraft 4-cubed brick buffer contract" tabindex="0">
+            <table>
+              <thead><tr><th>Word Offset</th><th>Meaning (Forcecraft <code>VoxelVolumeData.Words</code>)</th></tr></thead>
+              <tbody>
+                <tr><td>Word <code>0</code></td><td>Palette offset, in <code>uint32</code> words from the bound range start. Used payload length is <code>(word[0] + paletteWords) * 4</code> bytes (<code>paletteWords = 48</code> for 2 materials).</td></tr>
+                <tr><td>Words <code>1..3</code></td><td>Zero (no temperature, sloped-surface, or emission stream).</td></tr>
+                <tr><td>Word <code>4 + (bx * brickSide + by) * brickSide + bz</code></td><td>Brick directory entry (<code>brickSide = side / 4</code>): <code>0</code> = empty brick; bit 31 set = uniform brick (1 cell); bits 0..30 = absolute cell payload word offset.</td></tr>
+                <tr><td>Cell payload</td><td>Two <code>uint32</code> words per cell (shape <code>0xff000001</code>, light <code>0xff000000 | (Sky &lt;&lt; 16)</code>), Z-fastest inside each 4&sup3; brick (2 words if uniform, 128 words if mixed).</td></tr>
+                <tr><td>Palette</td><td>Per material: 6 faces &times; 4 <code>uint32</code> words (color RGBA8, tileX, tileY, flags).</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout warn">
+            <span class="callout-title">Vulkan ownership &amp; synchronization (applies to both v1 &amp; v2 GPU packages)</span>
+            <p>All producer and binding methods require external synchronization. Record outside a render pass on a compute-capable queue. Producers insert internal transfer/compute/read barriers, but never submit or wait: keep the producer, bindings, and underlying buffers alive until all submitted GPU work referencing them has completed, synchronize prior readers before overwriting a buffer, and perform any cross-queue ownership transfers or host-read invalidations yourself.</p>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- CHAPTER 6: TOOLS, SAMPLES & COMPLETE API REFERENCE               -->
+        <!-- ================================================================ -->
+        <section class="doc-section" id="tools">
+          <p class="doc-chapter-tag">Tools &amp; Samples</p>
+          <h2 id="tools-heading">WPF Designer, Runnable Samples &amp; Benchmarks</h2>
+          <p>The repository ships interactive tools, headless GPU samples, a documentation gallery renderer, and BenchmarkDotNet suites so you can inspect noise configurations and verify hardware performance locally.</p>
+
+          <div class="code-block">
+            <div class="code-bar"><span class="code-bar-title"><span class="code-lang">Shell</span> Running the Designer, Samples, Gallery, Benchmarks &amp; Validation</span><button type="button" class="code-copy-btn">Copy</button></div>
+            <pre><code><span class="comment"># Launch the interactive WPF Noise Designer (Windows x64)</span>
+dotnet run -c Release --project src/Tedd.FastNoise.Designer
+
+<span class="comment"># Run headless Vulkan field, 4³ brick, and planetary recipe sample (requires shaderFloat64)</span>
+dotnet run -c Release --project samples/Tedd.FastNoise.Gpu.Sample -- artifacts/gpu-sample
+
+<span class="comment"># Regenerate the CPU noise &amp; LOD gallery PNGs</span>
+dotnet run -c Release --project tools/Tedd.FastNoise.Gallery -- artifacts/gallery
+
+<span class="comment"># Run BenchmarkDotNet suites (or filter a single benchmark class)</span>
+dotnet run -c Release --project src/Tedd.FastNoise.Benchmark -- --filter "*Heightmap2D*"
+
+<span class="comment"># Full local release validation (CPU + opt-in live Vulkan GPU tests + packages)</span>
+pwsh -File tools/Validate-Release.ps1 -Gpu</code></pre>
+          </div>
+
+          <p>A self-contained Windows x64 build of the Designer (no .NET runtime required) is also published on <a href="https://github.com/tedd/Tedd.FastNoise/releases/latest">GitHub Releases</a>. To run opt-in live Vulkan GPU unit tests directly, set <code>FASTNOISE_GPU_TESTS=1</code> before invoking <code>dotnet test</code> on <code>src/Tedd.FastNoise.Gpu.Tests</code> or <code>src/Tedd.FastNoise2.Gpu.Tests</code>.</p>
+        </section>
+
+        <section class="doc-section" id="api-reference">
+          <p class="doc-chapter-tag">Quick Index</p>
+          <h2 id="api-reference-heading">Complete Public API Reference</h2>
+          <p>Filter every public type across all four packages by package or keyword. Full XML documentation comments travel inside each NuGet package for IDE IntelliSense.</p>
+
+          <div class="api-controls">
+            <div class="api-filter-pills" role="group" aria-label="Filter API reference by package">
+              <button type="button" class="api-pill-btn active" data-pkg="all">All</button>
+              <button type="button" class="api-pill-btn" data-pkg="fn2">Tedd.FastNoise2</button>
+              <button type="button" class="api-pill-btn" data-pkg="fn2-gpu">Tedd.FastNoise2.Gpu</button>
+              <button type="button" class="api-pill-btn" data-pkg="v1">Tedd.FastNoise</button>
+              <button type="button" class="api-pill-btn" data-pkg="v1-gpu">Tedd.FastNoise.Gpu</button>
+            </div>
+            <input id="api-search" class="api-search-input" type="search" placeholder="Search types, namespaces, members..." aria-label="Search public API types">
+          </div>
+          <p id="api-count" class="api-count" aria-live="polite"></p>
+
+          <div class="table-shell" role="region" aria-label="Complete public API type index" tabindex="0">
+            <table id="api-ref-table" class="api-ref-table">
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Package</th>
+                  <th>Kind</th>
+                  <th>Namespace &amp; Key Members</th>
+                </tr>
+              </thead>
+              <tbody>
+                <!-- Tedd.FastNoise2 -->
+                <tr data-pkg="fn2">
+                  <td><code>FastNoiseGenerator2</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2</code> — <code>GetNoise</code>, <code>GetNoise2D</code>, <code>GetNoise3D</code>, <code>GetNoiseWithDerivatives</code>, <code>EvaluateBoxBounds3D</code>, <code>Fill(WorldRegion2D/3D)</code>.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>NoiseStack2</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2</code> — Multi-layer builder: <code>Add</code>, <code>Clear</code>, <code>Compile</code>, <code>CompileGraph2D</code>, <code>CompileGraph3D</code>, <code>Fill</code>, <code>GetNoise2D/3D</code>.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>CompiledNoiseStack2</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2</code> — Thread-safe compiled stack: <code>GetGraph2D</code>, <code>GetGraph3D</code>, <code>DescribeActiveLayers</code>, <code>Fill</code>, <code>FillBatch</code>, <code>FillPoints2D/3D</code>.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>NoiseLayer2</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2</code> — Layer descriptor: <code>Source</code>, <code>Blend</code>, <code>Amplitude</code>, <code>Offset</code>, <code>BlendFactor</code>, <code>FeatureSize</code>, <code>Is2D</code>, <code>Transform</code>, <code>Name</code>, <code>WithAmplitude</code>.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>WorldRegion2D</code> / <code>WorldRegion3D</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">record struct</span></td>
+                  <td><code>Tedd.FastNoise2</code> — Double-precision planetary origin grid definitions with <code>Step</code> and <code>SampleCount</code>.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>LodPolicy2</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">record struct</span></td>
+                  <td><code>Tedd.FastNoise2</code> — <code>Disabled</code>, <code>Automatic</code>, <code>CullOctaves</code>, <code>NyquistFactor</code>, <code>FadeLastOctave</code>, <code>CullLayers</code>, <code>Resolve</code>, <code>ShouldEvaluateLayer</code>.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>NoiseSample2D</code> / <code>NoiseSample3D</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">record struct</span></td>
+                  <td><code>Tedd.FastNoise2</code> — Noise <code>Value</code> paired with analytical derivatives <code>Dx</code>, <code>Dy</code> (, <code>Dz</code>) and <code>GradientLength</code>.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>FloatInterval</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">record struct</span></td>
+                  <td><code>Tedd.FastNoise2</code> — Guaranteed <code>[Min, Max]</code> bounds: <code>Span</code>, <code>AlwaysNegative</code>, <code>AlwaysPositive</code>, operators <code>+</code>, <code>-</code>, <code>*</code>.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>NoiseType2</code> / <code>FractalType2</code> / <code>OctaveRotationMode</code> / <code>LayerBlend2</code> / <code>GraphDataLayout2</code> / <code>NoiseBackend2</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">enum</span></td>
+                  <td><code>Tedd.FastNoise2</code> — Primitive, fractal, rotation, blend, planar/interleaved layout, and CPU backend enums.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>ProceduralGraph2</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2.Procedural</code> — Pure-FP32 DAG builder: <code>Input</code>, <code>Constant</code>, <code>Material</code>, math, comparisons, <code>Select</code>, <code>Noise2D/3D</code>, affine transforms, <code>Compile</code>.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>CompiledGraph2</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2.Procedural</code> — <code>Evaluate</code>, <code>EvaluateBoxIntervals</code>, <code>Fill</code>, <code>FillInterleaved</code>, <code>FillPlanar</code>, <code>FillBatch</code>, <code>FillPoints*</code>, <code>UsesCompiledAvx2Kernel</code>, <code>UsesColumnHoisting</code>.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>GraphValue2</code> / <code>GraphNode2</code> / <code>GraphOp2</code> / <code>GraphNoiseSpec2</code> / <code>GraphAffineTransform</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">IR types</span></td>
+                  <td><code>Tedd.FastNoise2.Procedural</code> — Immutable DAG handles, opcodes, captured LOD noise snapshots, and folded double-precision affine transforms.</td>
+                </tr>
+                <tr data-pkg="fn2">
+                  <td><code>Voxtree64Compiler</code></td>
+                  <td><span class="pkg-pill v2">FastNoise2</span></td>
+                  <td><span class="kind-badge">static class</span></td>
+                  <td><code>Tedd.FastNoise2.Voxtree</code> — Zero-dense-buffer top-down <code>Tree64&lt;ushort&gt;</code> compiler: <code>CompileVolume</code>, <code>TryCompileVolume</code>, <code>CompileTerrain</code>, <code>TryCompileTerrain</code>.</td>
+                </tr>
+
+                <!-- Tedd.FastNoise2.Gpu -->
+                <tr data-pkg="fn2-gpu">
+                  <td><code>VulkanNoiseProducer2</code></td>
+                  <td><span class="pkg-pill v2-gpu">FastNoise2.Gpu</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2.Gpu</code> — Dynamic pure-FP32 Vulkan 3D noise fields: <code>RequiredFrameBufferBytes</code>, <code>CompileFieldShader</code>, <code>Bind</code>, <code>RecordNoise3D</code>, <code>Binding</code>.</td>
+                </tr>
+                <tr data-pkg="fn2-gpu">
+                  <td><code>VulkanGraphProducer2</code></td>
+                  <td><span class="pkg-pill v2-gpu">FastNoise2.Gpu</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2.Gpu</code> — Constant-baked graph pipelines: <code>BindGrid</code>, <code>BindPoints</code>, <code>RecordGrid2D/3D</code>, <code>RecordGridBatch2D/3D</code>, <code>RecordPoints</code>, <code>UsesColumnHoisting</code>, shader source/SPIR-V helpers.</td>
+                </tr>
+                <tr data-pkg="fn2-gpu">
+                  <td><code>VulkanTree64Producer</code></td>
+                  <td><span class="pkg-pill v2-gpu">FastNoise2.Gpu</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2.Gpu</code> — Indirect top-down GPU <code>Tree64&lt;ushort&gt;</code> (V1/V2) with collapse &amp; compaction: <code>Bind</code>, <code>Record</code>, <code>RecordBatch</code>, <code>RequiredScratchBytes</code>, <code>RequiredOutputBytes</code>, <code>ReadEncodedByteLength</code>, <code>ReadTrustedSpan</code>, <code>ReadTrustedTree</code>.</td>
+                </tr>
+                <tr data-pkg="fn2-gpu">
+                  <td><code>Tree64ChunkRequest</code></td>
+                  <td><span class="pkg-pill v2-gpu">FastNoise2.Gpu</span></td>
+                  <td><span class="kind-badge">record struct</span></td>
+                  <td><code>Tedd.FastNoise2.Gpu</code> — Per-chunk request for <code>RecordBatch</code>: <code>OriginX</code>, <code>OriginY</code>, <code>OriginZ</code>, <code>Step</code>, <code>MinLeafLevel</code>.</td>
+                </tr>
+                <tr data-pkg="fn2-gpu">
+                  <td><code>VulkanTree64RayTracer</code></td>
+                  <td><span class="pkg-pill v2-gpu">FastNoise2.Gpu</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2.Gpu</code> — Single-chunk GPU hierarchical DDA raytracer: <code>Bind</code>, <code>RecordRays</code>, <code>CompileRayShader</code>, <code>Tree64TraversalGlsl</code>.</td>
+                </tr>
+                <tr data-pkg="fn2-gpu">
+                  <td><code>GpuRayQuery</code> / <code>GpuRayHitResult</code></td>
+                  <td><span class="pkg-pill v2-gpu">FastNoise2.Gpu</span></td>
+                  <td><span class="kind-badge">struct</span></td>
+                  <td><code>Tedd.FastNoise2.Gpu</code> — 32-byte ray query and 16-byte decoded hit result (<code>Hit</code>, <code>Distance</code>, <code>Material</code>, <code>LodLevel</code>, <code>X/Y/Z</code>, <code>NormalX/Y/Z</code>, <code>Steps</code>).</td>
+                </tr>
+                <tr data-pkg="fn2-gpu">
+                  <td><code>VulkanTree64SceneRenderer</code></td>
+                  <td><span class="pkg-pill v2-gpu">FastNoise2.Gpu</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise2.Gpu</code> — Multi-chunk VRAM arena renderer: <code>BindCameraOutput</code>, <code>RecordRenderCamera</code>, <code>BindRayBatch</code>, <code>RecordRayBatch</code>, <code>CompileSceneCamera*Shader</code>.</td>
+                </tr>
+                <tr data-pkg="fn2-gpu">
+                  <td><code>GpuSceneChunkEntry</code></td>
+                  <td><span class="pkg-pill v2-gpu">FastNoise2.Gpu</span></td>
+                  <td><span class="kind-badge">struct</span></td>
+                  <td><code>Tedd.FastNoise2.Gpu</code> — 16-byte <code>uvec4</code> chunk directory entry with sub-AABB culling: <code>Empty</code>, <code>Uniform</code>, <code>FromEncodedPacket</code>, <code>FromEncodedHeader</code>.</td>
+                </tr>
+                <tr data-pkg="fn2-gpu">
+                  <td><code>GpuSceneCamera</code></td>
+                  <td><span class="pkg-pill v2-gpu">FastNoise2.Gpu</span></td>
+                  <td><span class="kind-badge">struct</span></td>
+                  <td><code>Tedd.FastNoise2.Gpu</code> — Push-constant camera &amp; lighting state (<code>Origin</code>, <code>Forward</code>, <code>Right</code>, <code>Up</code>, <code>TanHalfFovY</code>, <code>MaxDistance</code>, <code>SunDirection</code>, <code>FogDistance</code>, <code>Flags</code>).</td>
+                </tr>
+
+                <!-- Tedd.FastNoise (v1) -->
+                <tr data-pkg="v1">
+                  <td><code>NoiseGenerator</code></td>
+                  <td><span class="pkg-pill v1">FastNoise v1</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise</code> — Bit-exact FastNoiseLite-compatible generator: <code>GetNoise</code> (point &amp; span batch), <code>Fill</code>, <code>Create</code>, <code>CreateRequest</code>, <code>DomainWarp</code>.</td>
+                </tr>
+                <tr data-pkg="v1">
+                  <td><code>NoiseStack</code> / <code>CompiledNoiseStack</code> / <code>NoiseLayer</code></td>
+                  <td><span class="pkg-pill v1">FastNoise v1</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise</code> — Register-fused layer stack: <code>Add</code>, <code>Compile</code>, <code>Fill</code>, <code>Create</code>, <code>GetNoise</code>, <code>IsVectorised</code>, <code>DescribeActiveLayers</code>.</td>
+                </tr>
+                <tr data-pkg="v1">
+                  <td><code>GridRegion2D</code> / <code>GridRegion3D</code></td>
+                  <td><span class="pkg-pill v1">FastNoise v1</span></td>
+                  <td><span class="kind-badge">record struct</span></td>
+                  <td><code>Tedd.FastNoise</code> — Float-origin 2D/3D sample grids with <code>Step</code>, <code>SampleCount</code>, <code>Validate</code>, and <code>GridRegion3D.Chunk(...)</code>.</td>
+                </tr>
+                <tr data-pkg="v1">
+                  <td><code>LodPolicy</code></td>
+                  <td><span class="pkg-pill v1">FastNoise v1</span></td>
+                  <td><span class="kind-badge">record struct</span></td>
+                  <td><code>Tedd.FastNoise</code> — <code>Disabled</code> (default), <code>Automatic</code>, <code>CullOctaves</code>, <code>NyquistFactor</code>, <code>FadeLastOctave</code>, <code>CullLayers</code>, <code>Resolve</code>, <code>ShouldEvaluateLayer</code>.</td>
+                </tr>
+                <tr data-pkg="v1">
+                  <td><code>INoiseAccelerator</code> / <code>NoiseAccelerator</code> / <code>NoiseFillRequest2D</code> / <code>NoiseFillRequest3D</code></td>
+                  <td><span class="pkg-pill v1">FastNoise v1</span></td>
+                  <td><span class="kind-badge">interface / types</span></td>
+                  <td><code>Tedd.FastNoise</code> — Host-buffer accelerator extension point (<code>NoiseAccelerator.Current</code>) and self-contained LOD-resolved fill requests.</td>
+                </tr>
+                <tr data-pkg="v1">
+                  <td><code>NoiseType</code> / <code>RotationType3D</code> / <code>FractalType</code> / <code>CellularDistanceFunction</code> / <code>CellularReturnType</code> / <code>DomainWarpType</code> / <code>LayerBlend</code> / <code>NoiseBackend</code></td>
+                  <td><span class="pkg-pill v1">FastNoise v1</span></td>
+                  <td><span class="kind-badge">enum</span></td>
+                  <td><code>Tedd.FastNoise</code> — Complete v1 algorithm, rotation, fractal, cellular, domain warp, layer blend, and execution backend enums.</td>
+                </tr>
+                <tr data-pkg="v1">
+                  <td><code>ProceduralGraph</code> / <code>CompiledProceduralGraph</code></td>
+                  <td><span class="pkg-pill v1">FastNoise v1</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise.Procedural</code> — Typed IEEE-ordered graph builder &amp; compiled executor (<code>Evaluate</code>, <code>Fill</code>, <code>Stack2D/3D</code>, <code>Lookup</code>, <code>Hash</code>, <code>UsesDynamicCode</code>, <code>IsVectorised</code>).</td>
+                </tr>
+                <tr data-pkg="v1">
+                  <td><code>ProceduralGeometry</code></td>
+                  <td><span class="pkg-pill v1">FastNoise v1</span></td>
+                  <td><span class="kind-badge">static class</span></td>
+                  <td><code>Tedd.FastNoise.Procedural</code> — Footprint-aware half-open box predicates: <code>IntersectsBox</code>, <code>IntersectsBoxShell</code>.</td>
+                </tr>
+                <tr data-pkg="v1">
+                  <td><code>ProceduralType</code> / <code>ProceduralOperation</code> / <code>ProceduralNode</code> / <code>ProceduralValue</code></td>
+                  <td><span class="pkg-pill v1">FastNoise v1</span></td>
+                  <td><span class="kind-badge">IR types</span></td>
+                  <td><code>Tedd.FastNoise.Procedural</code> — Typed IR primitives shared across CPU dynamic delegates, AOT interpreter, and v1 Vulkan graph compilation.</td>
+                </tr>
+
+                <!-- Tedd.FastNoise.Gpu (v1) -->
+                <tr data-pkg="v1-gpu">
+                  <td><code>VulkanNoiseProducer</code></td>
+                  <td><span class="pkg-pill v1-gpu">FastNoise.Gpu</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise.Gpu</code> — v1 Vulkan float fields &amp; 4&sup3; bricks: <code>Supports</code>, <code>BindOutput</code>, <code>RecordNoise</code>, <code>RecordTerrain</code>, <code>Output</code>.</td>
+                </tr>
+                <tr data-pkg="v1-gpu">
+                  <td><code>VoxelTerrainSettings</code></td>
+                  <td><span class="pkg-pill v1-gpu">FastNoise.Gpu</span></td>
+                  <td><span class="kind-badge">record struct</span></td>
+                  <td><code>Tedd.FastNoise.Gpu</code> — Density rule (<code>Height</code>, <code>Amplitude</code>, <code>VerticalScale</code>, <code>Color</code>, <code>Sky</code>) and <code>RequiredBytes(side)</code>.</td>
+                </tr>
+                <tr data-pkg="v1-gpu">
+                  <td><code>VulkanGraphProducer</code></td>
+                  <td><span class="pkg-pill v1-gpu">FastNoise.Gpu</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise.Gpu</code> — <code>shaderFloat64</code> Vulkan compute pipeline for <code>CompiledProceduralGraph</code>: <code>Bind</code>, <code>BindGridOutput</code>, <code>Record</code>, <code>RecordGrid</code>, <code>RequiredOutputBytes</code>.</td>
+                </tr>
+                <tr data-pkg="v1-gpu">
+                  <td><code>VulkanGraphTerrainProducer</code></td>
+                  <td><span class="pkg-pill v1-gpu">FastNoise.Gpu</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise.Gpu</code> — Two-stage column + material 4&sup3; brick generator with optional halo skylight: <code>Bind</code>, <code>Record</code>, <code>RequiredBytes</code>, <code>RequiredScratchBytes</code>.</td>
+                </tr>
+                <tr data-pkg="v1-gpu">
+                  <td><code>VulkanGraphShaderCache</code></td>
+                  <td><span class="pkg-pill v1-gpu">FastNoise.Gpu</span></td>
+                  <td><span class="kind-badge">class</span></td>
+                  <td><code>Tedd.FastNoise.Gpu</code> — On-disk SHA-256 verified SPIR-V cache reusable across devices and process launches.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <div class="docs-bottom-cta">
+          <div>
+            <strong>Explore live benchmarks &amp; visual renders</strong>
+            <span>Inspect interactive v2 vs v1 charts, RTX 4090 Tree64 raytraced scenes, and LOD galleries on the overview page.</span>
+          </div>
+          <div class="docs-bottom-actions">
+            <a class="button primary" href="index.html">Back to Overview</a>
+            <a class="button secondary" href="index.html#compare">v2 vs v1 Benchmarks</a>
+            <a class="button secondary" href="https://github.com/tedd/Tedd.FastNoise">GitHub Source</a>
+          </div>
+        </div>
+      </article>
+    </main>
+  </div>
+
+  <footer>
+    <a class="brand" href="index.html"><img src="assets/noise-mark.svg" width="28" height="28" alt=""><span>TEDD<span class="brand-slash">/</span>FASTNOISE</span></a>
+    <p>Apache-2.0. FastNoiseLite-derived code is identified in the third-party notices.</p>
+    <div>
+      <a href="index.html">Overview</a>
+      <a href="docs.html">Documentation</a>
+      <a href="https://github.com/tedd/Tedd.FastNoise/blob/main/LICENSE">License</a>
+      <a href="https://github.com/tedd/Tedd.FastNoise/blob/main/THIRD-PARTY-NOTICES.md">Notices</a>
+      <a href="https://github.com/tedd/Tedd.FastNoise/actions">Builds</a>
+    </div>
+  </footer>
+</body>
+</html>

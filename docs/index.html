@@ -32,6 +32,7 @@
       <a href="#composition">Composition</a>
       <a href="#api">API</a>
       <a href="#designer">Designer</a>
+      <a class="nav-docs" href="docs.html">Docs</a>
       <a class="nav-cta" href="#install">Install</a>
     </nav>
   </header>
@@ -45,6 +46,7 @@
         <p class="lede">Compose noise, relief and material rules into optimized algorithm graphs. Execute on the CPU or generate specialized Vulkan kernels that write terrain directly into GPU buffers.</p>
         <div class="hero-actions">
           <a class="button primary" href="#install"><span>Install from NuGet</span><span aria-hidden="true">↓</span></a>
+          <a class="button secondary" href="docs.html">Documentation</a>
           <a class="button secondary" href="https://github.com/tedd/Tedd.FastNoise">Read the source</a>
         </div>
         <ul class="hero-checks" aria-label="Library properties">
@@ -209,7 +211,7 @@
         </div>
       </div>
 
-      <p class="benchmark-method fn2-method">Raytracer confirmatory results used 10 interleaved fresh-process DotNetLab blocks on AMD Ryzen 9 5950X + NVIDIA GeForce RTX 4090 (.NET 10.0.16, Windows x64, 576/576 CPU oracle RGBA match). Tree64 generation and v2 vs v1 benchmarks were measured on commit <code>208a2b4</code> with Tier-1 PGO warmup and locked P0 Vulkan hardware timestamps. <a href="fastnoise2-benchmarks.json">JSON data</a> · <a href="#compare">Full FastNoise2 vs FastNoise comparison</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-29%20fastnoise2-gpu-renderer">Pass notes</a>.</p>
+      <p class="benchmark-method fn2-method">Raytracer confirmatory results used 10 interleaved fresh-process DotNetLab blocks on AMD Ryzen 9 5950X + NVIDIA GeForce RTX 4090 (.NET 10.0.16, Windows x64, 576/576 CPU oracle RGBA match). Tree64 generation and v2 vs v1 benchmarks were measured on commit <code>208a2b4</code> with Tier-1 PGO warmup and locked P0 Vulkan hardware timestamps. <a href="docs.html#fn2-generator">FastNoise2 documentation</a> · <a href="fastnoise2-benchmarks.json">JSON data</a> · <a href="#compare">Full FastNoise2 vs FastNoise comparison</a> · <a href="https://github.com/tedd/Tedd.FastNoise/tree/main/Research/2026-12-29%20fastnoise2-gpu-renderer">Pass notes</a>.</p>
 
       <div class="composition-notes reveal">
         <p><strong>Zero-local-memory 3-level DDA</strong><span><code>VulkanTree64SceneRenderer</code> and <code>VulkanTree64RayTracer</code> traverse 64³ trees completely in GPU registers via nested 4×4×4 loops—zero stack spills.</span></p>
@@ -229,15 +231,15 @@
 
 <span class="comment">// 2. Wave-batched GPU top-down Tree64&lt;ushort&gt; generation + bottom-up collapse &amp; compaction</span>
 <span class="kw">using var</span> producer = <span class="kw">new</span> <span class="type">VulkanTree64Producer</span>(vk, device, compiled);
-producer.RecordBatch(commandBuffer, chunkBindings, chunkRequests, maxLevels: <span class="num">6</span>);
+producer.RecordBatch(commandBuffer, chunkBindings, chunkRequests, levels: <span class="num">6</span>);
 
 <span class="comment">// 3. Register compacted chunks into a contiguous VRAM arena with 1-voxel-tight sub-AABB culling</span>
 <span class="type">GpuSceneChunkEntry</span> entry = <span class="type">GpuSceneChunkEntry</span>.FromEncodedPacket(arenaBaseWord, encodedWords);
 
 <span class="comment">// 4. Render 512 chunks (134.2M voxels) to RGBA8 in one Vulkan compute pass (0.302 ms @ 1080p)</span>
 <span class="kw">using var</span> renderer = <span class="kw">new</span> <span class="type">VulkanTree64SceneRenderer</span>(vk, device);
-renderer.RecordRenderCamera(commandBuffer, sceneBinding, width: <span class="num">1920</span>, height: <span class="num">1080</span>,
-    gridX: <span class="num">16</span>, gridY: <span class="num">2</span>, gridZ: <span class="num">16</span>, chunkLevels: <span class="num">6</span>, <span class="kw">in</span> camera);</code></pre>
+renderer.RecordRenderCamera(commandBuffer, sceneBinding, <span class="kw">in</span> camera,
+    gridX: <span class="num">16</span>, gridY: <span class="num">2</span>, gridZ: <span class="num">16</span>, chunkLevels: <span class="num">6</span>, width: <span class="num">1920</span>, height: <span class="num">1080</span>);</code></pre>
     </section>
 
     <section class="compare section-shell" id="compare">
@@ -397,7 +399,7 @@ renderer.RecordRenderCamera(commandBuffer, sceneBinding, width: <span class="num
           <p class="eyebrow">Primary contract</p>
           <h2>A region in.<br>A flat buffer out.</h2>
         </div>
-        <p><code>NoiseGenerator</code> stores the signal configuration. <code>GridRegion2D</code> and <code>GridRegion3D</code> specify the first sample, sample count, and world-space step. <code>Fill</code> writes values in X-major order without allocating.</p>
+        <p><code>NoiseGenerator</code> stores the signal configuration. <code>GridRegion2D</code> and <code>GridRegion3D</code> specify the first sample, sample count, and world-space step. <code>Fill</code> writes values in X-major order without allocating. <a class="inline-doc-link" href="docs.html#api-reference">Browse full API documentation &rarr;</a></p>
       </div>
 
       <div class="code-layout reveal">
@@ -728,7 +730,7 @@ world.Fill(overview, <span class="kw">new</span> <span class="type">GridRegion2D
           <p>FMA/AVX2 noise, pure-FP32 planetary coordinates, zero-mean LOD fractals, interval-bound <code>ProceduralGraph2</code>, and top-down <code>Tedd.Voxtree</code> <code>Tree64</code> compilation for .NET 10.</p>
         </div>
         <div class="install-command"><code>dotnet add package Tedd.FastNoise2</code><button type="button" data-copy="dotnet add package Tedd.FastNoise2">Copy</button></div>
-        <div class="install-links"><a href="https://www.nuget.org/packages/Tedd.FastNoise2/">NuGet package</a><a href="#fastnoise2">FastNoise2 benchmarks</a><a href="https://github.com/tedd/Tedd.FastNoise/tree/main/src/Tedd.FastNoise2">Source code</a></div>
+        <div class="install-links"><a href="docs.html#fn2-generator">Documentation</a><a href="https://www.nuget.org/packages/Tedd.FastNoise2/">NuGet package</a><a href="#fastnoise2">FastNoise2 benchmarks</a><a href="https://github.com/tedd/Tedd.FastNoise/tree/main/src/Tedd.FastNoise2">Source code</a></div>
       </div>
 
       <div class="install-card fn2-install reveal">
@@ -738,7 +740,7 @@ world.Fill(overview, <span class="kw">new</span> <span class="type">GridRegion2D
           <p>Pure-FP32 Vulkan compute noise, wave-batched GPU <code>Tree64</code> terrain compilation with compaction, and real-time multi-chunk hierarchical DDA raytracing (no <code>shaderFloat64</code> required).</p>
         </div>
         <div class="install-command"><code>dotnet add package Tedd.FastNoise2.Gpu</code><button type="button" data-copy="dotnet add package Tedd.FastNoise2.Gpu">Copy</button></div>
-        <div class="install-links"><a href="https://www.nuget.org/packages/Tedd.FastNoise2.Gpu/">GPU NuGet package</a><a href="#fastnoise2">RTX 4090 renders</a><a href="https://github.com/tedd/Tedd.FastNoise/blob/main/src/Tedd.FastNoise2.Gpu/README.md">GPU API docs</a></div>
+        <div class="install-links"><a href="docs.html#fn2-gpu-producers">GPU documentation</a><a href="https://www.nuget.org/packages/Tedd.FastNoise2.Gpu/">GPU NuGet package</a><a href="#fastnoise2">RTX 4090 renders</a><a href="https://github.com/tedd/Tedd.FastNoise/blob/main/src/Tedd.FastNoise2.Gpu/README.md">GPU README</a></div>
       </div>
 
       <div class="install-card reveal">
@@ -748,7 +750,7 @@ world.Fill(overview, <span class="kw">new</span> <span class="type">GridRegion2D
           <p>Targets .NET 10. FastNoiseLite-compatible bit-identical scalar, SIMD, and parallel fills with XML documentation and deterministic symbols.</p>
         </div>
         <div class="install-command"><code>dotnet add package Tedd.FastNoise</code><button type="button" data-copy="dotnet add package Tedd.FastNoise">Copy</button></div>
-        <div class="install-links"><a href="https://www.nuget.org/packages/Tedd.FastNoise/">NuGet package</a><a href="https://github.com/tedd/Tedd.FastNoise">GitHub repository</a><a href="https://github.com/tedd/Tedd.FastNoise/tree/main/src/Tedd.FastNoise.Benchmark">Benchmark source</a></div>
+        <div class="install-links"><a href="docs.html#v1-generator">Documentation</a><a href="https://www.nuget.org/packages/Tedd.FastNoise/">NuGet package</a><a href="https://github.com/tedd/Tedd.FastNoise">GitHub repository</a><a href="https://github.com/tedd/Tedd.FastNoise/tree/main/src/Tedd.FastNoise.Benchmark">Benchmark source</a></div>
       </div>
 
       <div class="install-card reveal">
@@ -758,7 +760,7 @@ world.Fill(overview, <span class="kw">new</span> <span class="type">GridRegion2D
           <p>Vulkan compute for .NET 10 producing v1 float fields and Forcecraft10 4³ packed voxel bricks, including Silk.NET bindings.</p>
         </div>
         <div class="install-command"><code>dotnet add package Tedd.FastNoise.Gpu</code><button type="button" data-copy="dotnet add package Tedd.FastNoise.Gpu">Copy</button></div>
-        <div class="install-links"><a href="https://www.nuget.org/packages/Tedd.FastNoise.Gpu/">GPU NuGet package</a><a href="#gpu">GPU examples</a><a href="https://github.com/tedd/Tedd.FastNoise/tree/main/samples/Tedd.FastNoise.Gpu.Sample">Runnable sample source</a></div>
+        <div class="install-links"><a href="docs.html#v1-gpu-noise">GPU documentation</a><a href="https://www.nuget.org/packages/Tedd.FastNoise.Gpu/">GPU NuGet package</a><a href="#gpu">GPU examples</a><a href="https://github.com/tedd/Tedd.FastNoise/tree/main/samples/Tedd.FastNoise.Gpu.Sample">Runnable sample source</a></div>
       </div>
 
       <div class="scope-note reveal">
@@ -771,7 +773,7 @@ world.Fill(overview, <span class="kw">new</span> <span class="type">GridRegion2D
   <footer>
     <a class="brand" href="#top"><img src="assets/noise-mark.svg" width="28" height="28" alt=""><span>TEDD<span class="brand-slash">/</span>FASTNOISE</span></a>
     <p>Apache-2.0. FastNoiseLite-derived code is identified in the third-party notices.</p>
-    <div><a href="https://github.com/tedd/Tedd.FastNoise/blob/main/LICENSE">License</a><a href="https://github.com/tedd/Tedd.FastNoise/blob/main/THIRD-PARTY-NOTICES.md">Notices</a><a href="https://github.com/tedd/Tedd.FastNoise/actions">Builds</a></div>
+    <div><a href="docs.html">Documentation</a><a href="https://github.com/tedd/Tedd.FastNoise/blob/main/LICENSE">License</a><a href="https://github.com/tedd/Tedd.FastNoise/blob/main/THIRD-PARTY-NOTICES.md">Notices</a><a href="https://github.com/tedd/Tedd.FastNoise/actions">Builds</a></div>
   </footer>
 </body>
 </html>
