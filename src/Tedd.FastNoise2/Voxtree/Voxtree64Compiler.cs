@@ -1290,17 +1290,29 @@ public static class Voxtree64Compiler
             int parentX, int parentY, int parentZ, int blockVoxels,
             ulong activeSlotsMask, out ulong leafMask, Span<ushort> compactedLeafValues)
         {
-            if (Avx2Kernels2.IsSupported && Sse41.IsSupported && activeSlotsMask == ulong.MaxValue && s.Ctx.HasCompiledPointsKernel)
+            if (Avx2Kernels2.IsSupported && Sse41.IsSupported && activeSlotsMask == ulong.MaxValue)
             {
                 float step = s.Step;
                 float half = (blockVoxels - 1) * 0.5f * step;
-                float* inBuf = stackalloc float[3 * 64];
-                float* outBuf = stackalloc float[64];
-                FillLeafCoords64Avx2(inBuf, inBuf + 64, inBuf + 128, parentX, parentY, parentZ, blockVoxels, step, half);
-                float** inPtrs = stackalloc float*[3] { inBuf, inBuf + 64, inBuf + 128 };
-                s.Ctx.EvaluateCompiledPointsAvx2(inPtrs, outBuf, 8);
-                leafMask = CompactMaterials64Avx2(outBuf, compactedLeafValues);
-                return;
+                if (s.Ctx.HasCompiledBrick64Kernel)
+                {
+                    float* outBuf = stackalloc float[64];
+                    s.Ctx.EvaluateCompiledBrick64Avx2(
+                        parentX * step + half, parentY * step + half, parentZ * step + half,
+                        blockVoxels * step, null, outBuf);
+                    leafMask = CompactMaterials64Avx2(outBuf, compactedLeafValues);
+                    return;
+                }
+                if (s.Ctx.HasCompiledPointsKernel)
+                {
+                    float* inBuf = stackalloc float[3 * 64];
+                    float* outBuf = stackalloc float[64];
+                    FillLeafCoords64Avx2(inBuf, inBuf + 64, inBuf + 128, parentX, parentY, parentZ, blockVoxels, step, half);
+                    float** inPtrs = stackalloc float*[3] { inBuf, inBuf + 64, inBuf + 128 };
+                    s.Ctx.EvaluateCompiledPointsAvx2(inPtrs, outBuf, 8);
+                    leafMask = CompactMaterials64Avx2(outBuf, compactedLeafValues);
+                    return;
+                }
             }
 
             EvaluateLeafSlotsFallback(s, parentX, parentY, parentZ, blockVoxels, activeSlotsMask, out leafMask, compactedLeafValues);
@@ -1584,28 +1596,114 @@ public static class Voxtree64Compiler
             int parentX, int parentY, int parentZ, int blockVoxels,
             ulong activeSlotsMask, out ulong leafMask, Span<ushort> compactedLeafValues)
         {
-            int chCount = 3 + s.K;
-            if (Avx2Kernels2.IsSupported && Sse41.IsSupported && activeSlotsMask == ulong.MaxValue
-                && s.VoxCtx.HasCompiledPointsKernel && chCount <= 8)
+            int k = s.K;
+            if (Avx2Kernels2.IsSupported && Sse41.IsSupported && activeSlotsMask == ulong.MaxValue && k <= 8)
             {
                 float step = s.Step;
                 float half = (blockVoxels - 1) * 0.5f * step;
-                // Constant-size stackalloc eliminates dynamic localloc stack-probe loops and rbp frame overhead (JIT-03b/MEM-02).
-                float* inBuf = stackalloc float[8 * 64];
-                float* outBuf = stackalloc float[64];
-                FillLeafCoords64Avx2(inBuf, inBuf + 64, inBuf + 128, parentX, parentY, parentZ, blockVoxels, step, half);
-                FillStagedColumns64Avx2(s, inBuf + 192, parentX, parentZ, blockVoxels);
+                if (s.VoxCtx.HasCompiledBrick64Kernel)
+                {
+                    // Compact 16-float per-channel column tile (4x smaller stack frame, zero X/Y/Z coordinate buffer!).
+                    float* colBuf = stackalloc float[8 * 16];
+                    float* outBuf = stackalloc float[64];
+                    FillStagedColumns16Avx2(s, colBuf, parentX, parentZ, blockVoxels);
 
-                float** inPtrs = stackalloc float*[8];
-                for (nuint ch = 0; ch < (nuint)(uint)chCount; ch++)
-                    inPtrs[ch] = inBuf + (ch << 6);
+                    float** colPtrs = stackalloc float*[8];
+                    for (nuint c = 0; c < (nuint)(uint)k; c++)
+                        colPtrs[c] = colBuf + (c << 4);
 
-                s.VoxCtx.EvaluateCompiledPointsAvx2(inPtrs, outBuf, 8);
-                leafMask = CompactMaterials64Avx2(outBuf, compactedLeafValues);
-                return;
+                    s.VoxCtx.EvaluateCompiledBrick64Avx2(
+                        parentX * step + half, parentY * step + half, parentZ * step + half,
+                        blockVoxels * step, colPtrs, outBuf);
+                    leafMask = CompactMaterials64Avx2(outBuf, compactedLeafValues);
+                    return;
+                }
+                if (s.VoxCtx.HasCompiledPointsKernel && (3 + k) <= 8)
+                {
+                    float* inBuf = stackalloc float[8 * 64];
+                    float* outBuf = stackalloc float[64];
+                    FillLeafCoords64Avx2(inBuf, inBuf + 64, inBuf + 128, parentX, parentY, parentZ, blockVoxels, step, half);
+                    FillStagedColumns64Avx2(s, inBuf + 192, parentX, parentZ, blockVoxels);
+
+                    float** inPtrs = stackalloc float*[8];
+                    for (nuint ch = 0; ch < (nuint)(uint)(3 + k); ch++)
+                        inPtrs[ch] = inBuf + (ch << 6);
+
+                    s.VoxCtx.EvaluateCompiledPointsAvx2(inPtrs, outBuf, 8);
+                    leafMask = CompactMaterials64Avx2(outBuf, compactedLeafValues);
+                    return;
+                }
             }
 
             EvaluateStagedLeafFallback(s, parentX, parentY, parentZ, blockVoxels, activeSlotsMask, out leafMask, compactedLeafValues);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void FillStagedColumns16Avx2(
+            StagedTerrainSamplerState s, float* colDstBase, int parentX, int parentZ, int blockVoxels)
+        {
+            int k = s.K;
+            int gridSide = s.GridSide;
+            int colTotal = gridSide * gridSide;
+            int shift = s.MinLeafShift;
+            ref float colRef = ref MemoryMarshal.GetArrayDataReference(s.ColValues);
+
+            if (blockVoxels == (1 << shift))
+            {
+                int gx0 = parentX >> shift;
+                int gz0 = parentZ >> shift;
+                nuint row0 = (nuint)(uint)(gz0 * gridSide + gx0);
+                nuint row1 = row0 + (nuint)(uint)gridSide;
+                nuint row2 = row1 + (nuint)(uint)gridSide;
+                nuint row3 = row2 + (nuint)(uint)gridSide;
+
+                for (nuint c = 0; c < (nuint)(uint)k; c++)
+                {
+                    nuint planeOff = c * (nuint)(uint)colTotal;
+                    Vector128<float> r0 = Vector128.LoadUnsafe(ref colRef, planeOff + row0);
+                    Vector128<float> r1 = Vector128.LoadUnsafe(ref colRef, planeOff + row1);
+                    Vector128<float> r2 = Vector128.LoadUnsafe(ref colRef, planeOff + row2);
+                    Vector128<float> r3 = Vector128.LoadUnsafe(ref colRef, planeOff + row3);
+
+                    Vector128<float> t0 = Sse.UnpackLow(r0, r1);
+                    Vector128<float> t1 = Sse.UnpackHigh(r0, r1);
+                    Vector128<float> t2 = Sse.UnpackLow(r2, r3);
+                    Vector128<float> t3 = Sse.UnpackHigh(r2, r3);
+
+                    float* dst = colDstBase + (c << 4);
+                    Sse.Store(dst + 0, Sse.Shuffle(t0, t2, 0x44));
+                    Sse.Store(dst + 4, Sse.Shuffle(t0, t2, 0xEE));
+                    Sse.Store(dst + 8, Sse.Shuffle(t1, t3, 0x44));
+                    Sse.Store(dst + 12, Sse.Shuffle(t1, t3, 0xEE));
+                }
+                return;
+            }
+
+            int gz0g = (parentZ >> shift) * gridSide;
+            int gz1g = ((parentZ + blockVoxels) >> shift) * gridSide;
+            int gz2g = ((parentZ + (blockVoxels << 1)) >> shift) * gridSide;
+            int gz3g = ((parentZ + blockVoxels * 3) >> shift) * gridSide;
+
+            for (int cx = 0; cx < 4; cx++)
+            {
+                int gx = (parentX + cx * blockVoxels) >> shift;
+                nuint i0 = (nuint)(uint)(gz0g + gx);
+                nuint i1 = (nuint)(uint)(gz1g + gx);
+                nuint i2 = (nuint)(uint)(gz2g + gx);
+                nuint i3 = (nuint)(uint)(gz3g + gx);
+                nuint dstOff = (nuint)(uint)(cx << 2);
+
+                for (nuint c = 0; c < (nuint)(uint)k; c++)
+                {
+                    nuint planeOff = c * (nuint)(uint)colTotal;
+                    Vector128<float> v4 = Vector128.Create(
+                        Unsafe.Add(ref colRef, planeOff + i0),
+                        Unsafe.Add(ref colRef, planeOff + i1),
+                        Unsafe.Add(ref colRef, planeOff + i2),
+                        Unsafe.Add(ref colRef, planeOff + i3));
+                    Sse.Store(colDstBase + (c << 4) + dstOff, v4);
+                }
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

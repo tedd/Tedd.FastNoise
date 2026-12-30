@@ -1222,4 +1222,153 @@ internal static unsafe class Avx2Kernels2
         gyLerp = Lerp(FlipSign(one, Avx2.ShiftLeftLogical(h0, 1)), FlipSign(one, Avx2.ShiftLeftLogical(h1, 1)), sx);
         gzLerp = Lerp(FlipSign(one, Avx2.ShiftLeftLogical(h0, 2)), FlipSign(one, Avx2.ShiftLeftLogical(h1, 2)), sx);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> Brick64ZVec(float bz0, float vStep)
+    {
+        Vector128<float> z4 = Fma.MultiplyAdd(
+            Vector128.Create(0f, 1f, 2f, 3f), Vector128.Create(vStep), Vector128.Create(bz0));
+        return Vector256.Create(z4, z4);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> Brick64YLoVec(float by0, float vStep) =>
+        Vector256.Create(Vector128.Create(by0), Vector128.Create(by0 + vStep));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> Brick64YHiVec(float by0, float vStep) =>
+        Vector256.Create(Vector128.Create(by0 + vStep * 2f), Vector128.Create(by0 + vStep * 3f));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> LoadBroadcast128(float* ptr) =>
+        Avx.BroadcastVector128ToVector256(ptr);
+
+    /// <summary>
+    /// Evaluates all octaves of an unconditional affine-folded 3D Simplex noise node across an entire 4x4x4 brick
+    /// (64 voxels in <c>(bx&lt;&lt;4)|(by&lt;&lt;2)|bz</c> layout) in one call with minimal YMM register pressure.
+    /// </summary>
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void EvalSimplex3NodeBrick64(
+        Procedural.GraphOctaveTemplate* templates,
+        Procedural.OctaveOrigin* origins,
+        int octaveCount,
+        float bx0, float by0, float bz0, float vStep,
+        float* dst64)
+    {
+        for (int o = 0; o < octaveCount; o++)
+        {
+            ref readonly var t = ref templates[o];
+            ref readonly var orig = ref origins[o];
+
+            int seed = t.Seed;
+            int bpx = orig.BasePx;
+            int bpy = orig.BasePy;
+            int bpz = orig.BasePz;
+            float m00 = t.M00, m01 = t.M01, m02 = t.M02;
+            float m10 = t.M10, m11 = t.M11, m12 = t.M12;
+            float m20 = t.M20, m21 = t.M21, m22 = t.M22;
+            float fracX = orig.FracX, fracY = orig.FracY, fracZ = orig.FracZ;
+            float amp = t.Amplitude;
+            FractalType2 ft = t.FractalType;
+            bool zm = t.ZeroMeanSub;
+            bool accum = o > 0;
+            bool unitAmp = amp == 1f;
+
+            for (int yHalf = 0; yHalf < 2; yHalf++)
+            {
+                Vector256<float> vz = Brick64ZVec(bz0, vStep);
+                Vector256<float> vy = yHalf == 0 ? Brick64YLoVec(by0, vStep) : Brick64YHiVec(by0, vStep);
+                Vector256<float> yzX = Fma.MultiplyAdd(vy, Vector256.Create(m01), Fma.MultiplyAdd(vz, Vector256.Create(m02), Vector256.Create(fracX)));
+                Vector256<float> yzY = Fma.MultiplyAdd(vy, Vector256.Create(m11), Fma.MultiplyAdd(vz, Vector256.Create(m12), Vector256.Create(fracY)));
+                Vector256<float> yzZ = Fma.MultiplyAdd(vy, Vector256.Create(m21), Fma.MultiplyAdd(vz, Vector256.Create(m22), Vector256.Create(fracZ)));
+
+                float xCur = bx0;
+                float* pOut = dst64 + (yHalf << 3);
+                for (int bx = 0; bx < 4; bx++)
+                {
+                    Vector256<float> vx = Vector256.Create(xCur);
+                    Vector256<float> xs = Fma.MultiplyAdd(vx, Vector256.Create(m00), yzX);
+                    Vector256<float> ys = Fma.MultiplyAdd(vx, Vector256.Create(m10), yzY);
+                    Vector256<float> zs = Fma.MultiplyAdd(vx, Vector256.Create(m20), yzZ);
+
+                    Vector256<float> fi = Avx.Floor(xs);
+                    Vector256<float> fj = Avx.Floor(ys);
+                    Vector256<float> fk = Avx.Floor(zs);
+                    Vector256<int> i = Avx.ConvertToVector256Int32WithTruncation(fi);
+                    Vector256<int> j = Avx.ConvertToVector256Int32WithTruncation(fj);
+                    Vector256<int> k = Avx.ConvertToVector256Int32WithTruncation(fk);
+
+                    Vector256<float> xi = Avx.Subtract(xs, fi);
+                    Vector256<float> yi = Avx.Subtract(ys, fj);
+                    Vector256<float> zi = Avx.Subtract(zs, fk);
+                    Vector256<float> s = Avx.Multiply(Avx.Add(Avx.Add(xi, yi), zi), Vector256.Create(G3));
+
+                    Vector256<float> x0 = Avx.Subtract(xi, s);
+                    Vector256<float> y0 = Avx.Subtract(yi, s);
+                    Vector256<float> z0 = Avx.Subtract(zi, s);
+
+                    Vector256<float> xGeY = Avx.CompareGreaterThanOrEqual(x0, y0);
+                    Vector256<float> yGeZ = Avx.CompareGreaterThanOrEqual(y0, z0);
+                    Vector256<float> xGeZ = Avx.CompareGreaterThanOrEqual(x0, z0);
+
+                    Vector256<float> allOnes = Vector256.Create(-1).AsSingle();
+                    Vector256<float> i1m = Avx.And(xGeY, xGeZ);
+                    Vector256<float> j1m = Avx.AndNot(xGeY, yGeZ);
+                    Vector256<float> k1m = Avx.Xor(Avx.Or(i1m, j1m), allOnes);
+
+                    Vector256<float> i2m = Avx.Or(xGeY, xGeZ);
+                    Vector256<float> j2m = Avx.Or(Avx.Xor(xGeY, allOnes), yGeZ);
+                    Vector256<float> k2m = Avx.Or(Avx.Xor(xGeZ, allOnes), Avx.Xor(yGeZ, allOnes));
+
+                    Vector256<int> vSeed = Vector256.Create(seed);
+                    Vector256<int> vPx = Vector256.Create(PrimeX);
+                    Vector256<int> vPy = Vector256.Create(PrimeY);
+                    Vector256<int> vPz = Vector256.Create(PrimeZ);
+                    Vector256<int> p0x = Avx2.Add(Vector256.Create(bpx), Avx2.MultiplyLow(i, vPx));
+                    Vector256<int> p0y = Avx2.Add(Vector256.Create(bpy), Avx2.MultiplyLow(j, vPy));
+                    Vector256<int> p0z = Avx2.Add(Vector256.Create(bpz), Avx2.MultiplyLow(k, vPz));
+
+                    // Sequential corner accumulation: keeps peak live YMMs <= 10 instead of holding x1..z3 across all 4 corners!
+                    Vector256<float> acc = SimplexCorner3(vSeed, p0x, p0y, p0z, x0, y0, z0);
+
+                    Vector256<float> one = Vector256.Create(1f);
+                    Vector256<float> g3 = Vector256.Create(G3);
+                    acc = Avx.Add(acc, SimplexCorner3(vSeed,
+                        Avx2.Add(p0x, Avx2.And(i1m.AsInt32(), vPx)),
+                        Avx2.Add(p0y, Avx2.And(j1m.AsInt32(), vPy)),
+                        Avx2.Add(p0z, Avx2.And(k1m.AsInt32(), vPz)),
+                        Avx.Add(Avx.Subtract(x0, Avx.And(i1m, one)), g3),
+                        Avx.Add(Avx.Subtract(y0, Avx.And(j1m, one)), g3),
+                        Avx.Add(Avx.Subtract(z0, Avx.And(k1m, one)), g3)));
+
+                    Vector256<float> g3_2 = Vector256.Create(2f * G3);
+                    acc = Avx.Add(acc, SimplexCorner3(vSeed,
+                        Avx2.Add(p0x, Avx2.And(i2m.AsInt32(), vPx)),
+                        Avx2.Add(p0y, Avx2.And(j2m.AsInt32(), vPy)),
+                        Avx2.Add(p0z, Avx2.And(k2m.AsInt32(), vPz)),
+                        Avx.Add(Avx.Subtract(x0, Avx.And(i2m, one)), g3_2),
+                        Avx.Add(Avx.Subtract(y0, Avx.And(j2m, one)), g3_2),
+                        Avx.Add(Avx.Subtract(z0, Avx.And(k2m, one)), g3_2)));
+
+                    Vector256<float> step3 = Vector256.Create(3f * G3 - 1f);
+                    acc = Avx.Add(acc, SimplexCorner3(vSeed,
+                        Avx2.Add(p0x, vPx), Avx2.Add(p0y, vPy), Avx2.Add(p0z, vPz),
+                        Avx.Add(x0, step3), Avx.Add(y0, step3), Avx.Add(z0, step3)));
+
+                    Vector256<float> n = Avx.Multiply(acc, Vector256.Create(SimplexScale3D));
+                    if (ft != FractalType2.None && ft != FractalType2.FBm)
+                        n = Shape(n, ft, zm);
+
+                    if (!accum)
+                        Avx.Store(pOut, unitAmp ? n : Avx.Multiply(n, Vector256.Create(amp)));
+                    else
+                        Avx.Store(pOut, Fma.MultiplyAdd(n, Vector256.Create(amp), Avx.LoadVector256(pOut)));
+
+                    xCur += vStep;
+                    pOut += 16;
+                }
+            }
+        }
+    }
 }

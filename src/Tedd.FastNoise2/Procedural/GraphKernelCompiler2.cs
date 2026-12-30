@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using Tedd.FastNoise2.Internal;
@@ -50,6 +51,25 @@ internal static unsafe class GraphKernelCompiler2
         float* singleOut,
         int vectorCount);
 
+    public delegate void Avx2Brick64Kernel(
+        GraphOctaveTemplate* templates,
+        OctaveOrigin* origins,
+        float originXf,
+        float originYf,
+        float originZf,
+        float bx0,
+        float by0,
+        float bz0,
+        float vStep,
+        float** extraCol16Ptrs,
+        float* out64);
+
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
+    private struct Brick64Buf
+    {
+        [FieldOffset(0)] public float E0;
+    }
+
     // Cached static reflection handles (all statically known types — 100% trim-safe):
     private static readonly Type VecF = typeof(Vector256<float>);
     private static readonly Type VecI = typeof(Vector256<int>);
@@ -93,6 +113,14 @@ internal static unsafe class GraphKernelCompiler2
     private static readonly MethodInfo SampleSimp3 = typeof(Avx2Kernels2).GetMethod(nameof(Avx2Kernels2.SampleSimplex3), [VecI, VecI, VecI, VecI, VecF, VecF, VecF])!;
     private static readonly MethodInfo SampleVal3 = typeof(Avx2Kernels2).GetMethod(nameof(Avx2Kernels2.SampleValue3), [VecI, VecI, VecI, VecI, VecF, VecF, VecF])!;
     private static readonly MethodInfo SampleCell3 = typeof(Avx2Kernels2).GetMethod(nameof(Avx2Kernels2.SampleCellular3), [VecI, VecI, VecI, VecI, VecF, VecF, VecF])!;
+    private static readonly MethodInfo Brick64ZVecHelper = typeof(Avx2Kernels2).GetMethod(nameof(Avx2Kernels2.Brick64ZVec), [typeof(float), typeof(float)])!;
+    private static readonly MethodInfo Brick64YLoVecHelper = typeof(Avx2Kernels2).GetMethod(nameof(Avx2Kernels2.Brick64YLoVec), [typeof(float), typeof(float)])!;
+    private static readonly MethodInfo Brick64YHiVecHelper = typeof(Avx2Kernels2).GetMethod(nameof(Avx2Kernels2.Brick64YHiVec), [typeof(float), typeof(float)])!;
+    private static readonly MethodInfo LoadBroadcast128Helper = typeof(Avx2Kernels2).GetMethod(nameof(Avx2Kernels2.LoadBroadcast128), [typeof(float*)])!;
+    private static readonly MethodInfo EvalSimplex3NodeBrick64Helper = typeof(Avx2Kernels2).GetMethod(
+        nameof(Avx2Kernels2.EvalSimplex3NodeBrick64),
+        [typeof(GraphOctaveTemplate*), typeof(OctaveOrigin*), typeof(int), typeof(float), typeof(float), typeof(float), typeof(float), typeof(float*)])!;
+    private static readonly int TemplateSize = sizeof(GraphOctaveTemplate);
 
     private static readonly MethodInfo LoadInterleavedHelper = typeof(GraphKernelCompiler2).GetMethod(nameof(LoadInterleaved8), BindingFlags.Static | BindingFlags.NonPublic)!;
     private static readonly MethodInfo StoreInterleaved2Helper = typeof(GraphKernelCompiler2).GetMethod(nameof(StoreInterleaved2), BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -125,12 +153,14 @@ internal static unsafe class GraphKernelCompiler2
     }
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Guarded by RuntimeFeature.IsDynamicCodeSupported in CanCompile; NativeAOT uses AOT-safe SIMD fallback.")]
-    public static (Avx2GridRowKernel GridRow, Avx2PointsKernel Points, Avx2PlanarPointsKernel? PlanarPoints) CompileAll(CompiledGraph2 graph)
+    public static (Avx2GridRowKernel GridRow, Avx2PointsKernel Points, Avx2PlanarPointsKernel? PlanarPoints, Avx2Brick64Kernel? Brick64) CompileAll(CompiledGraph2 graph)
     {
+        bool singleOut = graph.OutputCount == 1;
         return (
             CompileGridRow(graph),
             CompilePoints(graph),
-            graph.OutputCount == 1 ? CompilePlanarPoints(graph) : null);
+            singleOut ? CompilePlanarPoints(graph) : null,
+            (singleOut && graph.InputCount <= 11) ? CompileBrick64(graph) : null);
     }
 
     private static LocalBuilder?[] AllocateNodeLocals(
@@ -908,6 +938,370 @@ internal static unsafe class GraphKernelCompiler2
         return dm.CreateDelegate<Avx2PlanarPointsKernel>();
     }
 
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Guarded by RuntimeFeature.IsDynamicCodeSupported in CanCompile.")]
+    private static Avx2Brick64Kernel CompileBrick64(CompiledGraph2 graph)
+    {
+        var dm = new DynamicMethod(
+            $"Fn2Brick64_{graph.Nodes.Count}_{graph.OutputCount}",
+            typeof(void),
+            [
+                typeof(GraphOctaveTemplate*), // arg 0: templates
+                typeof(OctaveOrigin*),        // arg 1: origins
+                typeof(float),                // arg 2: originXf
+                typeof(float),                // arg 3: originYf
+                typeof(float),                // arg 4: originZf
+                typeof(float),                // arg 5: bx0
+                typeof(float),                // arg 6: by0
+                typeof(float),                // arg 7: bz0
+                typeof(float),                // arg 8: vStep
+                typeof(float**),              // arg 9: extraCol16Ptrs (ch >= 3 -> ch - 3, 16 floats [bx*4+bz])
+                typeof(float*)                // arg 10: out64
+            ],
+            typeof(GraphKernelCompiler2).Module,
+            skipVisibility: true);
+        dm.InitLocals = false;
+
+        ILGenerator il = dm.GetILGenerator();
+        var flat = graph.FlatInstructions;
+        var templates = graph.OctaveTemplates;
+        var deps = graph.NodeDependencies;
+        var outputs = graph.Outputs;
+        int nLen = flat.Length;
+
+        LocalBuilder vZero = il.DeclareLocal(VecF);
+        LocalBuilder vOne = il.DeclareLocal(VecF);
+        LocalBuilder vSignMask = il.DeclareLocal(VecF);
+        LocalBuilder vTmp = il.DeclareLocal(VecF);
+        LocalBuilder vIn0 = il.DeclareLocal(VecF); // current vx
+        LocalBuilder vIn1 = il.DeclareLocal(VecF); // current vy (vYLo or vYHi)
+        LocalBuilder vIn2 = il.DeclareLocal(VecF); // constant vZ
+        LocalBuilder vYLo = il.DeclareLocal(VecF);
+        LocalBuilder vYHi = il.DeclareLocal(VecF);
+        LocalBuilder vXStep = il.DeclareLocal(VecF);
+        LocalBuilder byteOff = il.DeclareLocal(typeof(nint));
+        LocalBuilder bxIdx = il.DeclareLocal(typeof(int));
+        LocalBuilder yHalfIdx = il.DeclareLocal(typeof(int));
+
+        il.Emit(OpCodes.Call, VecFZero);
+        il.Emit(OpCodes.Stloc, vZero);
+        il.Emit(OpCodes.Ldc_R4, 1f);
+        il.Emit(OpCodes.Call, VecCreateF);
+        il.Emit(OpCodes.Stloc, vOne);
+
+        bool needsSignMask = false;
+        bool needOrigX = false, needOrigY = false, needOrigZ = false;
+        var extraUsed = new bool[Math.Max(0, graph.InputCount - 3)];
+        for (int i = 0; i < nLen; i++)
+        {
+            ref readonly var n = ref flat[i];
+            if (n.Op is GraphOp2.Negate or GraphOp2.Abs)
+                needsSignMask = true;
+            else if (n.Op == GraphOp2.Input)
+            {
+                if (n.InputIndex == 0) needOrigX = true;
+                else if (n.InputIndex == 1) needOrigY = true;
+                else if (n.InputIndex == 2) needOrigZ = true;
+                else if (n.InputIndex >= 3 && (n.InputIndex - 3) < extraUsed.Length)
+                    extraUsed[n.InputIndex - 3] = true;
+            }
+        }
+        for (int s = 0; s < templates.Length; s++)
+            if (templates[s].FractalType is FractalType2.Ridged or FractalType2.Billow)
+                needsSignMask = true;
+
+        if (needsSignMask)
+        {
+            il.Emit(OpCodes.Ldc_R4, -0.0f);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vSignMask);
+        }
+
+        // Precompute constant Z vector, YLo/YHi vectors, XStep vector, and initial vIn0 = bx0:
+        il.Emit(OpCodes.Ldarg_S, (byte)7);
+        il.Emit(OpCodes.Ldarg_S, (byte)8);
+        il.Emit(OpCodes.Call, Brick64ZVecHelper);
+        il.Emit(OpCodes.Stloc, vIn2);
+
+        il.Emit(OpCodes.Ldarg_S, (byte)6);
+        il.Emit(OpCodes.Ldarg_S, (byte)8);
+        il.Emit(OpCodes.Call, Brick64YLoVecHelper);
+        il.Emit(OpCodes.Stloc, vYLo);
+
+        il.Emit(OpCodes.Ldarg_S, (byte)6);
+        il.Emit(OpCodes.Ldarg_S, (byte)8);
+        il.Emit(OpCodes.Call, Brick64YHiVecHelper);
+        il.Emit(OpCodes.Stloc, vYHi);
+
+        il.Emit(OpCodes.Ldarg_S, (byte)8);
+        il.Emit(OpCodes.Call, VecCreateF);
+        il.Emit(OpCodes.Stloc, vXStep);
+
+        LocalBuilder? vOrigX = null, vOrigY = null, vOrigZ = null;
+        if (needOrigX)
+        {
+            vOrigX = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldarg_2);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vOrigX);
+        }
+        if (needOrigY)
+        {
+            vOrigY = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldarg_3);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vOrigY);
+        }
+        if (needOrigZ)
+        {
+            vOrigZ = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldarg_S, (byte)4);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vOrigZ);
+        }
+
+        // Hoist extra column pointers (ch >= 3 -> index ch - 3) and allocate per-bx broadcast vector locals:
+        var extraPtrLocs = new LocalBuilder?[extraUsed.Length];
+        var extraVecLocs = new LocalBuilder?[graph.InputCount];
+        for (int e = 0; e < extraUsed.Length; e++)
+        {
+            if (!extraUsed[e]) continue;
+            var pLoc = il.DeclareLocal(typeof(float*));
+            extraPtrLocs[e] = pLoc;
+            extraVecLocs[3 + e] = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldarg_S, (byte)9);
+            if (e != 0)
+            {
+                il.Emit(OpCodes.Ldc_I4, e * sizeof(nint));
+                il.Emit(OpCodes.Add);
+            }
+            il.Emit(OpCodes.Ldind_I);
+            il.Emit(OpCodes.Stloc, pLoc);
+        }
+
+        ulong skippableMask = 0UL;
+        if (nLen <= 64)
+        {
+            for (int i = 0; i < nLen; i++)
+                skippableMask |= flat[i].SkipWhenAllZero | flat[i].SkipWhenAllNonZero;
+        }
+        bool hasSkips = skippableMask != 0UL;
+        LocalBuilder? skipMaskLoc = hasSkips ? il.DeclareLocal(typeof(ulong)) : null;
+        LocalBuilder? mmLoc = hasSkips ? il.DeclareLocal(typeof(int)) : null;
+
+        var hoisted = new bool[nLen];
+        for (int i = 0; i < nLen; i++)
+        {
+            if (flat[i].Op == GraphOp2.Constant)
+            {
+                hoisted[i] = true;
+                continue;
+            }
+            bool operandsHoisted =
+                (flat[i].A < 0 || hoisted[flat[i].A]) &&
+                (flat[i].B < 0 || hoisted[flat[i].B]) &&
+                (flat[i].C < 0 || hoisted[flat[i].C]);
+            if (operandsHoisted && deps[i] == 0 && (!hasSkips || (skippableMask & (1UL << i)) == 0))
+                hoisted[i] = true;
+        }
+
+        // Pre-evaluate unconditional affine-folded 3D Simplex nodes across all 64 voxels in one hoisted call
+        // so the 8-vector loop has ZERO non-inlined calls and ZERO vextractf128/vinsertf128 spills!
+        var preEvalBufs = new LocalBuilder?[nLen];
+        for (int i = 0; i < nLen; i++)
+        {
+            ref readonly var inst = ref flat[i];
+            if (!hoisted[i]
+                && inst.Op == GraphOp2.Noise3D
+                && inst.NoiseType == NoiseType2.Simplex
+                && inst.IsAffineFolded
+                && inst.OctaveCount > 0
+                && (!hasSkips || (skippableMask & (1UL << i)) == 0))
+            {
+                var bufLoc = il.DeclareLocal(typeof(Brick64Buf));
+                preEvalBufs[i] = bufLoc;
+
+                // EvalSimplex3NodeBrick64(templates + firstOctave, origins + firstOctave, octaveCount, bx0, by0, bz0, vStep, &bufLoc)
+                il.Emit(OpCodes.Ldarg_0);
+                if (inst.FirstOctave != 0)
+                {
+                    il.Emit(OpCodes.Ldc_I4, inst.FirstOctave * TemplateSize);
+                    il.Emit(OpCodes.Add);
+                }
+                il.Emit(OpCodes.Ldarg_1);
+                if (inst.FirstOctave != 0)
+                {
+                    il.Emit(OpCodes.Ldc_I4, inst.FirstOctave * OriginSize);
+                    il.Emit(OpCodes.Add);
+                }
+                il.Emit(OpCodes.Ldc_I4, inst.OctaveCount);
+                il.Emit(OpCodes.Ldarg_S, (byte)5);
+                il.Emit(OpCodes.Ldarg_S, (byte)6);
+                il.Emit(OpCodes.Ldarg_S, (byte)7);
+                il.Emit(OpCodes.Ldarg_S, (byte)8);
+                il.Emit(OpCodes.Ldloca, bufLoc);
+                il.Emit(OpCodes.Conv_U);
+                il.Emit(OpCodes.Call, EvalSimplex3NodeBrick64Helper);
+            }
+        }
+
+        var nodeLocs = AllocateNodeLocals(il, flat, outputs, hoisted);
+
+        for (int i = 0; i < nLen; i++)
+        {
+            if (hoisted[i] && flat[i].Op != GraphOp2.Constant)
+            {
+                EmitNodeBody(
+                    il, flat, i, templates, nodeLocs,
+                    vZero, vOne, vSignMask, vTmp,
+                    isGridMode: false, vIn0, vIn1, vIn2,
+                    rbX: null, rbY: null, rbZ: null,
+                    argOrigins: 1, argOx: 2, argOy: 3, argOz: 4,
+                    argExtraOrPlanarIn: 9, argInterleavedIn: 255, inputCount: graph.InputCount,
+                    elemOff: byteOff, vIdx: byteOff,
+                    skipMaskLoc: null,
+                    planarOnlyPtrs: null, vOrigX: vOrigX, vOrigY: vOrigY, vOrigZ: vOrigZ,
+                    brickExtraVecs: extraVecLocs);
+            }
+        }
+
+        // Initial vIn0 = Vector256.Create(bx0); byteOff = 0; bxIdx = 0;
+        il.Emit(OpCodes.Ldarg_S, (byte)5);
+        il.Emit(OpCodes.Call, VecCreateF);
+        il.Emit(OpCodes.Stloc, vIn0);
+
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Conv_I);
+        il.Emit(OpCodes.Stloc, byteOff);
+
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Stloc, bxIdx);
+
+        Label bxLoopStart = il.DefineLabel();
+        Label yHalfLoopStart = il.DefineLabel();
+        il.MarkLabel(bxLoopStart);
+
+        // Broadcast extra 4-float column rows ONCE per bx slice (reused for both yHalf=0 and yHalf=1!):
+        for (int e = 0; e < extraUsed.Length; e++)
+        {
+            if (!extraUsed[e]) continue;
+            il.Emit(OpCodes.Ldloc, extraPtrLocs[e]!);
+            il.Emit(OpCodes.Ldloc, bxIdx);
+            il.Emit(OpCodes.Conv_I);
+            il.Emit(OpCodes.Ldc_I4_4);
+            il.Emit(OpCodes.Shl); // bx * 16 bytes (4 floats)
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Call, LoadBroadcast128Helper);
+            il.Emit(OpCodes.Stloc, extraVecLocs[3 + e]!);
+        }
+
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Stloc, yHalfIdx);
+        il.Emit(OpCodes.Ldloc, vYLo);
+        il.Emit(OpCodes.Stloc, vIn1);
+
+        il.MarkLabel(yHalfLoopStart);
+
+        if (hasSkips)
+        {
+            il.Emit(OpCodes.Ldc_I8, 0L);
+            il.Emit(OpCodes.Stloc, skipMaskLoc!);
+        }
+
+        for (int i = 0; i < nLen; i++)
+        {
+            if (hoisted[i]) continue;
+
+            ref readonly var inst = ref flat[i];
+            Label? skipNodeLbl = null;
+            if (hasSkips && (skippableMask & (1UL << i)) != 0)
+            {
+                skipNodeLbl = il.DefineLabel();
+                il.Emit(OpCodes.Ldloc, skipMaskLoc!);
+                il.Emit(OpCodes.Ldc_I8, unchecked((long)(1UL << i)));
+                il.Emit(OpCodes.And);
+                il.Emit(OpCodes.Brtrue, skipNodeLbl.Value);
+            }
+
+            if (preEvalBufs[i] is { } preBuf)
+            {
+                il.Emit(OpCodes.Ldloca, preBuf);
+                il.Emit(OpCodes.Conv_U);
+                il.Emit(OpCodes.Ldloc, byteOff);
+                il.Emit(OpCodes.Add);
+                il.Emit(OpCodes.Call, AvxLoad);
+                il.Emit(OpCodes.Stloc, nodeLocs[i]!);
+            }
+            else
+            {
+                EmitNodeBody(
+                    il, flat, i, templates, nodeLocs,
+                    vZero, vOne, vSignMask, vTmp,
+                    isGridMode: false, vIn0, vIn1, vIn2,
+                    rbX: null, rbY: null, rbZ: null,
+                    argOrigins: 1, argOx: 2, argOy: 3, argOz: 4,
+                    argExtraOrPlanarIn: 9, argInterleavedIn: 255, inputCount: graph.InputCount,
+                    elemOff: byteOff, vIdx: byteOff,
+                    skipMaskLoc: hasSkips ? skipMaskLoc : null,
+                    planarOnlyPtrs: null, vOrigX: vOrigX, vOrigY: vOrigY, vOrigZ: vOrigZ,
+                    brickExtraVecs: extraVecLocs);
+            }
+
+            if (hasSkips && (inst.SkipWhenAllZero | inst.SkipWhenAllNonZero) != 0)
+                EmitUpdateSkipMask(il, nodeLocs[i]!, vZero, mmLoc!, skipMaskLoc!, inst.SkipWhenAllZero, inst.SkipWhenAllNonZero);
+
+            if (skipNodeLbl.HasValue)
+                il.MarkLabel(skipNodeLbl.Value);
+        }
+
+        // Store 8 output floats: Avx.Store((float*)((byte*)out64 + byteOff), output0)
+        il.Emit(OpCodes.Ldarg_S, (byte)10);
+        il.Emit(OpCodes.Ldloc, byteOff);
+        il.Emit(OpCodes.Add);
+        EmitLoadNode(il, outputs[0], flat, nodeLocs, vZero, vOne);
+        il.Emit(OpCodes.Call, AvxStore);
+
+        // byteOff += 32;
+        il.Emit(OpCodes.Ldloc, byteOff);
+        il.Emit(OpCodes.Ldc_I4, 32);
+        il.Emit(OpCodes.Add);
+        il.Emit(OpCodes.Stloc, byteOff);
+
+        // if (++yHalfIdx < 2) { vIn1 = vYHi; goto yHalfLoopStart; }
+        il.Emit(OpCodes.Ldloc, yHalfIdx);
+        il.Emit(OpCodes.Ldc_I4_1);
+        il.Emit(OpCodes.Add);
+        il.Emit(OpCodes.Dup);
+        il.Emit(OpCodes.Stloc, yHalfIdx);
+        il.Emit(OpCodes.Ldc_I4_2);
+        Label afterYHalf = il.DefineLabel();
+        il.Emit(OpCodes.Bge, afterYHalf);
+        il.Emit(OpCodes.Ldloc, vYHi);
+        il.Emit(OpCodes.Stloc, vIn1);
+        il.Emit(OpCodes.Br, yHalfLoopStart);
+
+        il.MarkLabel(afterYHalf);
+
+        // vIn0 = Avx.Add(vIn0, vXStep); if (++bxIdx < 4) goto bxLoopStart;
+        il.Emit(OpCodes.Ldloc, bxIdx);
+        il.Emit(OpCodes.Ldc_I4_1);
+        il.Emit(OpCodes.Add);
+        il.Emit(OpCodes.Dup);
+        il.Emit(OpCodes.Stloc, bxIdx);
+        il.Emit(OpCodes.Ldc_I4_4);
+        Label endBrick = il.DefineLabel();
+        il.Emit(OpCodes.Bge, endBrick);
+        il.Emit(OpCodes.Ldloc, vIn0);
+        il.Emit(OpCodes.Ldloc, vXStep);
+        il.Emit(OpCodes.Call, AvxAdd);
+        il.Emit(OpCodes.Stloc, vIn0);
+        il.Emit(OpCodes.Br, bxLoopStart);
+
+        il.MarkLabel(endBrick);
+        il.Emit(OpCodes.Ret);
+
+        return dm.CreateDelegate<Avx2Brick64Kernel>();
+    }
+
     private static void EmitRowBaseScalar(
         ILGenerator il, int slot, int fracOff, float mY, float mZ, byte argLy, byte argLz)
     {
@@ -1018,7 +1412,8 @@ internal static unsafe class GraphKernelCompiler2
         LocalBuilder elemOff, LocalBuilder vIdx,
         LocalBuilder? skipMaskLoc,
         LocalBuilder?[]? planarOnlyPtrs,
-        LocalBuilder? vOrigX, LocalBuilder? vOrigY, LocalBuilder? vOrigZ)
+        LocalBuilder? vOrigX, LocalBuilder? vOrigY, LocalBuilder? vOrigZ,
+        LocalBuilder?[]? brickExtraVecs = null)
     {
         ref readonly var inst = ref flat[nodeId];
         switch (inst.Op)
@@ -1044,6 +1439,11 @@ internal static unsafe class GraphKernelCompiler2
                     }
                     il.Emit(OpCodes.Ldloc, vCoord);
                     il.Emit(OpCodes.Call, AvxAdd);
+                    il.Emit(OpCodes.Stloc, locs[nodeId]!);
+                }
+                else if (brickExtraVecs is not null)
+                {
+                    il.Emit(OpCodes.Ldloc, brickExtraVecs[inst.InputIndex]!);
                     il.Emit(OpCodes.Stloc, locs[nodeId]!);
                 }
                 else if (planarOnlyPtrs is not null)
