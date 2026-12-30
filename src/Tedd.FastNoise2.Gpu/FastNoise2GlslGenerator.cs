@@ -62,6 +62,25 @@ public static class FastNoise2GlslGenerator
     /// <summary>Default vertical tile height used by GPU 2D-in-3D hoisted grid kernels.</summary>
     internal const uint DefaultHoistYTile = 16u;
 
+    internal const string IntervalMathGlsl = """
+vec2 fn2_imul(vec2 a, vec2 b) {
+    float p0 = a.x * b.x, p1 = a.x * b.y, p2 = a.y * b.x, p3 = a.y * b.y;
+    return vec2(min(min(p0, p1), min(p2, p3)), max(max(p0, p1), max(p2, p3)));
+}
+vec2 fn2_isqr(vec2 a) {
+    float m1 = a.x * a.x, m2 = a.y * a.y;
+    return vec2((a.x <= 0.0 && a.y >= 0.0) ? 0.0 : min(m1, m2), max(m1, m2));
+}
+vec2 fn2_iabs(vec2 a) {
+    float m1 = abs(a.x), m2 = abs(a.y);
+    return vec2((a.x <= 0.0 && a.y >= 0.0) ? 0.0 : min(m1, m2), max(m1, m2));
+}
+vec2 fn2_idiv(vec2 a, vec2 b) {
+    if (b.x <= 0.0 && b.y >= 0.0) return vec2(-1e12, 1e12);
+    return fn2_imul(a, vec2(1.0 / b.y, 1.0 / b.x));
+}
+""";
+
     /// <summary>Core table-free pure-FP32 GLSL noise library matching <c>FastKernels2</c>.</summary>
     public const string CoreKernelsGlsl = """
 const uint FN2_PRIME_X = 501125321u;
@@ -388,25 +407,139 @@ vec2 fn2_shapeInterval(vec2 raw, uint fractalType, bool zm, float octAmp) {
 
         // 2. Constant-baked interval evaluation function for GPU top-down sparse 64-tree pruning:
         sb.AppendLine("vec2 evalGraphInterval(vec2 lx, vec2 ly, vec2 lz, vec3 worldOriginF) {");
+        EmitIntervalNodes(sb, graph, indent: "    ",
+            inputExpr: static idx => idx switch
+            {
+                0 => "(vec2(worldOriginF.x) + lx)",
+                1 => "(vec2(worldOriginF.y) + ly)",
+                2 => "(vec2(worldOriginF.z) + lz)",
+                _ => "vec2(0.0)"
+            },
+            originBaseExpr: "0u",
+            envelopeOnly: false);
+        sb.Append("    return b").Append(graph.Outputs[0]).AppendLine(";");
+        sb.AppendLine("}");
+
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Generates an O(1) noise-free whole-chunk interval envelope evaluator (<c>evalRootEnvelope</c>)
+    /// using compile-time hard amplitude bounds for instant empty/uniform root collapse in <c>initAndStep</c>.
+    /// </summary>
+    internal static string GenerateRootEnvelopeFunction(CompiledGraph2 graph)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        var sb = new StringBuilder(1024);
+        sb.AppendLine(IntervalMathGlsl);
+        sb.AppendLine("vec2 evalRootEnvelope(vec2 lx, vec2 ly, vec2 lz, vec3 worldOriginF) {");
+        EmitIntervalNodes(sb, graph, indent: "    ",
+            inputExpr: static idx => idx switch
+            {
+                0 => "(vec2(worldOriginF.x) + lx)",
+                1 => "(vec2(worldOriginF.y) + ly)",
+                2 => "(vec2(worldOriginF.z) + lz)",
+                _ => "vec2(0.0)"
+            },
+            originBaseExpr: "0u",
+            envelopeOnly: true);
+        sb.Append("    return b").Append(graph.Outputs[0]).AppendLine(";");
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Generates branchless constant-baked pure-<c>float32</c> GLSL functions for 2D-in-3D auto-hoisted GPU Tree64 compilation:
+    /// <c>evalColGraph</c> for the single-dispatch <c>16x16</c> column prepass, and <c>evalHoistedPoint</c> /
+    /// <c>evalHoistedInterval</c> for the hoisted top-down voxel levels reading precomputed column values and
+    /// exact min/max intervals instead of re-evaluating 2D noise.
+    /// </summary>
+    internal static void GenerateColumnHoistFunctions(
+        CompiledGraph2 colGraph,
+        CompiledGraph2 voxGraph,
+        out string colPrepassFunctions,
+        out string hoistedEvalFunctions,
+        out int colOriginSlots,
+        out int voxOriginSlots)
+    {
+        ArgumentNullException.ThrowIfNull(colGraph);
+        ArgumentNullException.ThrowIfNull(voxGraph);
+        int k = colGraph.OutputCount;
+        colOriginSlots = colGraph.OctaveTemplates.Length;
+        voxOriginSlots = voxGraph.OctaveTemplates.Length;
+        string voxBaseExpr = $"{colOriginSlots}u";
+
+        var colSb = new StringBuilder(2048);
+        colSb.AppendLine($"void evalColGraph(vec3 localPos, vec3 worldOriginF, out float colOut[{k}]) {{");
+        EmitPointNodes(colSb, colGraph, yFilterMode: 0, indent: "    ",
+            inputExpr: static idx => idx switch
+            {
+                0 => "(worldOriginF.x + localPos.x)",
+                1 => "(worldOriginF.y + localPos.y)",
+                2 => "(worldOriginF.z + localPos.z)",
+                _ => "0.0"
+            },
+            originBufName: "frameBuf.origins",
+            originBaseExpr: "0u",
+            localPosName: "localPos");
+        for (int c = 0; c < k; c++)
+            colSb.Append("    colOut[").Append(c).Append("] = n").Append(colGraph.Outputs[c]).AppendLine(";");
+        colSb.AppendLine("}");
+        colPrepassFunctions = colSb.ToString();
+
+        var voxSb = new StringBuilder(4096);
+        voxSb.AppendLine($"float evalHoistedPoint(vec3 localPos, vec3 worldOriginF, float colIn[{k}]) {{");
+        EmitPointNodes(voxSb, voxGraph, yFilterMode: 0, indent: "    ",
+            inputExpr: static idx => idx switch
+            {
+                0 => "(worldOriginF.x + localPos.x)",
+                1 => "(worldOriginF.y + localPos.y)",
+                2 => "(worldOriginF.z + localPos.z)",
+                _ => $"colIn[{idx - 3}]"
+            },
+            originBufName: "frameBuf.origins",
+            originBaseExpr: voxBaseExpr,
+            localPosName: "localPos");
+        voxSb.Append("    return n").Append(voxGraph.Outputs[0]).AppendLine(";");
+        voxSb.AppendLine("}");
+
+        voxSb.AppendLine($"vec2 evalHoistedInterval(vec2 lx, vec2 ly, vec2 lz, vec3 worldOriginF, vec2 colIn[{k}]) {{");
+        EmitIntervalNodes(voxSb, voxGraph, indent: "    ",
+            inputExpr: static idx => idx switch
+            {
+                0 => "(vec2(worldOriginF.x) + lx)",
+                1 => "(vec2(worldOriginF.y) + ly)",
+                2 => "(vec2(worldOriginF.z) + lz)",
+                _ => $"colIn[{idx - 3}]"
+            },
+            originBaseExpr: voxBaseExpr,
+            envelopeOnly: false);
+        voxSb.Append("    return b").Append(voxGraph.Outputs[0]).AppendLine(";");
+        voxSb.AppendLine("}");
+        hoistedEvalFunctions = voxSb.ToString();
+    }
+
+    private static void EmitIntervalNodes(
+        StringBuilder sb,
+        CompiledGraph2 graph,
+        string indent,
+        Func<int, string> inputExpr,
+        string originBaseExpr,
+        bool envelopeOnly)
+    {
         var flat = graph.FlatInstructions;
         var templates = graph.OctaveTemplates;
         for (int i = 0; i < flat.Length; i++)
         {
             ref readonly var n = ref flat[i];
-            sb.Append("    vec2 b").Append(i).Append(" = ");
+            sb.Append(indent).Append("vec2 b").Append(i).Append(" = ");
             switch (n.Op)
             {
                 case GraphOp2.Constant:
                     sb.Append($"vec2({Lit(n.Constant)}, {Lit(n.Constant)});\n");
                     break;
                 case GraphOp2.Input:
-                    sb.Append(n.InputIndex switch
-                    {
-                        0 => "(vec2(worldOriginF.x) + lx)",
-                        1 => "(vec2(worldOriginF.y) + ly)",
-                        2 => "(vec2(worldOriginF.z) + lz)",
-                        _ => "vec2(0.0)"
-                    }).AppendLine(";");
+                    sb.Append(inputExpr(n.InputIndex)).AppendLine(";");
                     break;
                 case GraphOp2.Add: sb.Append($"(b{n.A} + b{n.B});\n"); break;
                 case GraphOp2.Subtract:
@@ -450,17 +583,39 @@ vec2 fn2_shapeInterval(vec2 raw, uint fractalType, bool zm, float octAmp) {
                     sb.Append($"((b{n.A}.x > 0.0 || b{n.A}.y < 0.0) ? b{n.B} : ((b{n.A}.x == 0.0 && b{n.A}.y == 0.0) ? b{n.C} : vec2(min(b{n.B}.x, b{n.C}.x), max(b{n.B}.y, b{n.C}.y))));\n");
                     break;
                 case GraphOp2.Noise2D:
-                    EmitIntervalNoise2D(sb, i, in n, templates);
+                    if (envelopeOnly)
+                        EmitConstantEnvelopeNoise(sb, is3D: false, in n, templates);
+                    else
+                        EmitIntervalNoise2D(sb, i, in n, templates, originBaseExpr);
                     break;
                 default: // Noise3D
-                    EmitIntervalNoise3D(sb, i, in n, templates);
+                    if (envelopeOnly)
+                        EmitConstantEnvelopeNoise(sb, is3D: true, in n, templates);
+                    else
+                        EmitIntervalNoise3D(sb, i, in n, templates, originBaseExpr);
                     break;
             }
         }
-        sb.Append("    return b").Append(graph.Outputs[0]).AppendLine(";");
-        sb.AppendLine("}");
+    }
 
-        return sb.ToString();
+    private static void EmitConstantEnvelopeNoise(
+        StringBuilder sb, bool is3D, in CompiledGraph2.FlatInst n, ReadOnlySpan<GraphOctaveTemplate> templates)
+    {
+        if (n.OctaveCount == 0)
+        {
+            sb.AppendLine("vec2(0.0);");
+            return;
+        }
+        float hardAmp = is3D ? FastKernels2.HardMaxAmplitude3D(n.NoiseType) : FastKernels2.HardMaxAmplitude2D(n.NoiseType);
+        var raw = new FloatInterval(-hardAmp, hardAmp);
+        FloatInterval tot = new(0f, 0f);
+        for (int o = 0; o < n.OctaveCount; o++)
+        {
+            ref readonly var t = ref templates[n.FirstOctave + o];
+            tot += CompiledGraph2.ShapeUnshapedInterval(raw, t.FractalType, t.ZeroMeanSub, t.Amplitude);
+        }
+        float pad = 2e-4f + MathF.Max(MathF.Abs(tot.Min), MathF.Abs(tot.Max)) * 1e-4f;
+        sb.Append($"vec2({Lit(tot.Min - pad)}, {Lit(tot.Max + pad)});\n");
     }
 
     /// <summary>
@@ -846,7 +1001,7 @@ layout(push_constant) uniform Push { vec4 worldOriginPad; uvec4 countInfo; } pc;
     }
 
     private static void EmitIntervalNoise2D(
-        StringBuilder sb, int nodeId, in CompiledGraph2.FlatInst n, ReadOnlySpan<GraphOctaveTemplate> templates)
+        StringBuilder sb, int nodeId, in CompiledGraph2.FlatInst n, ReadOnlySpan<GraphOctaveTemplate> templates, string originBaseExpr)
     {
         sb.AppendLine("vec2(0.0);");
         int count = n.OctaveCount;
@@ -872,7 +1027,8 @@ layout(push_constant) uniform Push { vec4 worldOriginPad; uvec4 countInfo; } pc;
             string bpx = "0u", bpy = "0u", fx = "0.0", fy = "0.0";
             if (t.IsAffineFolded)
             {
-                sb.AppendLine($"            Fn2OctaveOrigin _o = frameBuf.origins[{slot}u];");
+                string slotExpr = originBaseExpr == "0u" ? $"{slot}u" : $"({originBaseExpr} + {slot}u)";
+                sb.AppendLine($"            Fn2OctaveOrigin _o = frameBuf.origins[{slotExpr}];");
                 bpx = "_o.basePrimed.x"; bpy = "_o.basePrimed.y";
                 fx = "_o.frac.x"; fy = "_o.frac.y";
             }
@@ -907,7 +1063,7 @@ layout(push_constant) uniform Push { vec4 worldOriginPad; uvec4 countInfo; } pc;
     }
 
     private static void EmitIntervalNoise3D(
-        StringBuilder sb, int nodeId, in CompiledGraph2.FlatInst n, ReadOnlySpan<GraphOctaveTemplate> templates)
+        StringBuilder sb, int nodeId, in CompiledGraph2.FlatInst n, ReadOnlySpan<GraphOctaveTemplate> templates, string originBaseExpr)
     {
         sb.AppendLine("vec2(0.0);");
         int count = n.OctaveCount;
@@ -934,7 +1090,8 @@ layout(push_constant) uniform Push { vec4 worldOriginPad; uvec4 countInfo; } pc;
             string bpx = "0u", bpy = "0u", bpz = "0u", fx = "0.0", fy = "0.0", fz = "0.0";
             if (t.IsAffineFolded)
             {
-                sb.AppendLine($"            Fn2OctaveOrigin _o = frameBuf.origins[{slot}u];");
+                string slotExpr = originBaseExpr == "0u" ? $"{slot}u" : $"({originBaseExpr} + {slot}u)";
+                sb.AppendLine($"            Fn2OctaveOrigin _o = frameBuf.origins[{slotExpr}];");
                 bpx = "_o.basePrimed.x"; bpy = "_o.basePrimed.y"; bpz = "_o.basePrimed.z";
                 fx = "_o.frac.x"; fy = "_o.frac.y"; fz = "_o.frac.z";
             }
