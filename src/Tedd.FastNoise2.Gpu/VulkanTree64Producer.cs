@@ -696,12 +696,13 @@ void main() {
         shNodeStatus = status;
         scratch.s[nodeStatusBase(maxNodes) + nodeIndex] = status;
 
+        uint subCnt = 0u;
         if (status == 0u) {
-            uint subCnt = uint(bitCount(subLo) + bitCount(subHi));
+            subCnt = uint(bitCount(subLo) + bitCount(subHi));
             uint leafCnt = uint(bitCount(leafLo) + bitCount(leafHi));
             shFirstChild = subCnt > 0u ? atomicAdd(scratch.s[0], subCnt) : 0u;
             shFirstValue = leafCnt > 0u ? atomicAdd(scratch.s[1], leafCnt) : 0u;
-            shNextQueueBase = subCnt > 0u ? atomicAdd(scratch.s[3], subCnt) : 0u;
+            shNextQueueBase = (pc.subMode.y == 0u) ? 0u : (subCnt > 0u ? atomicAdd(scratch.s[3], subCnt) : 0u);
 
             uint tn = tempNodesBase(maxNodes) + nodeIndex * 6u;
             scratch.s[tn + 0u] = subLo;
@@ -710,6 +711,14 @@ void main() {
             scratch.s[tn + 3u] = leafHi;
             scratch.s[tn + 4u] = shFirstChild;
             scratch.s[tn + 5u] = shFirstValue;
+        }
+        if (pc.subMode.y == 0u) {
+            // Inline depth-0 advanceEval: eliminates 1 full pipeline barrier + N initAndStep dispatches!
+            scratch.s[13] = 1u;
+            scratch.s[19] = subCnt;
+            scratch.s[2] = subCnt;
+            scratch.s[3] = 0u;
+            scratch.s[4] = subCnt;
         }
     }
     barrier();
@@ -851,12 +860,13 @@ void main() {
         shNodeStatus = status;
         scratch.s[nodeStatusBase(maxNodes) + nodeIndex] = status;
 
+        uint subCnt = 0u;
         if (status == 0u) {
-            uint subCnt = uint(bitCount(subLo) + bitCount(subHi));
+            subCnt = uint(bitCount(subLo) + bitCount(subHi));
             uint leafCnt = uint(bitCount(leafLo) + bitCount(leafHi));
             shFirstChild = subCnt > 0u ? atomicAdd(scratch.s[0], subCnt) : 0u;
             shFirstValue = leafCnt > 0u ? atomicAdd(scratch.s[1], leafCnt) : 0u;
-            shNextQueueBase = subCnt > 0u ? atomicAdd(scratch.s[3], subCnt) : 0u;
+            shNextQueueBase = (pc.subMode.y == 0u) ? 0u : (subCnt > 0u ? atomicAdd(scratch.s[3], subCnt) : 0u);
 
             uint tn = tempNodesBase(maxNodes) + nodeIndex * 6u;
             scratch.s[tn + 0u] = subLo;
@@ -865,6 +875,14 @@ void main() {
             scratch.s[tn + 3u] = leafHi;
             scratch.s[tn + 4u] = shFirstChild;
             scratch.s[tn + 5u] = shFirstValue;
+        }
+        if (pc.subMode.y == 0u) {
+            // Inline depth-0 advanceEval: eliminates 1 full pipeline barrier + N initAndStep dispatches!
+            scratch.s[13] = 1u;
+            scratch.s[19] = subCnt;
+            scratch.s[2] = subCnt;
+            scratch.s[3] = 0u;
+            scratch.s[4] = subCnt;
         }
     }
     barrier();
@@ -1524,14 +1542,18 @@ void main() {
             if (s <= minLeafLevel || s == 0)
                 break;
 
-            Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
-                PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+            // Depth 0 already published levelStart[1]/levelCount[1]/indirectEval inline inside evalLevel(d==0).
+            if (d > 0)
+            {
+                Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
+                    PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
 
-            pc.SubMode = 1u;
-            pc.DepthIdx = (uint)d;
-            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _initAndStepPipeline);
-            _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
-            _vk.CmdDispatch(cmd, 1, 1, 1);
+                pc.SubMode = 1u;
+                pc.DepthIdx = (uint)d;
+                _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _initAndStepPipeline);
+                _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
+                _vk.CmdDispatch(cmd, 1, 1, 1);
+            }
         }
 
         // 4. Bottom-up empty & uniform collapse:
@@ -1729,18 +1751,22 @@ void main() {
             if (s <= deepestMinLeaf || s == 0)
                 break;
 
-            Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
-                PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
-
-            pc.SubMode = 1u;
-            pc.DepthIdx = (uint)d;
-            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _initAndStepPipeline);
-            for (int c = 0; c < count; c++)
+            // Depth 0 already published levelStart[1]/levelCount[1]/indirectEval inline inside evalLevel(d==0).
+            if (d > 0)
             {
-                var set = bindings[c].Set;
-                _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _layout, 0, 1, in set, 0, null);
-                _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
-                _vk.CmdDispatch(cmd, 1, 1, 1);
+                Barrier(cmd, PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderWriteBit,
+                    PipelineStageFlags.ComputeShaderBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+
+                pc.SubMode = 1u;
+                pc.DepthIdx = (uint)d;
+                _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _initAndStepPipeline);
+                for (int c = 0; c < count; c++)
+                {
+                    var set = bindings[c].Set;
+                    _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _layout, 0, 1, in set, 0, null);
+                    _vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TreePush), &pc);
+                    _vk.CmdDispatch(cmd, 1, 1, 1);
+                }
             }
         }
 
