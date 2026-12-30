@@ -179,7 +179,7 @@ public static class Voxtree64Compiler
         float[] colValues = ArrayPool<float>.Shared.Rent(colTotal * k);
         try
         {
-            EvaluateColumnGridSimd(colGraph, colCtx, gridSide, colWorldStep, k, colValues, columnIs3D: true);
+            EvaluateColumnGridSimd(colGraph, colCtx, gridSide, colWorldStep, k, colValues, columnIs3D: true, parallel: true);
             using var pyramid = new ColumnIntervalPyramid(colValues, gridSide, minLeafLevel, levels, k);
 
             var state = StagedTerrainSamplerState.Acquire(
@@ -232,7 +232,7 @@ public static class Voxtree64Compiler
         float[] colValues = ArrayPool<float>.Shared.Rent(colTotal * k);
         try
         {
-            EvaluateColumnGridSimd(colGraph, colCtx, gridSide, colWorldStep, k, colValues, columnIs3D: true);
+            EvaluateColumnGridSimd(colGraph, colCtx, gridSide, colWorldStep, k, colValues, columnIs3D: true, parallel: parallel);
             using var pyramid = new ColumnIntervalPyramid(colValues, gridSide, minLeafLevel, levels, k);
 
             var state = StagedTerrainSamplerState.Acquire(
@@ -314,7 +314,7 @@ public static class Voxtree64Compiler
         float[] colValues = ArrayPool<float>.Shared.Rent(colTotal * k);
         try
         {
-            EvaluateColumnGridSimd(columnGraph, colCtx, gridSide, colWorldStep, k, colValues);
+            EvaluateColumnGridSimd(columnGraph, colCtx, gridSide, colWorldStep, k, colValues, parallel: true);
 
             // 2. Build exact 2D min/max interval pyramid over each of the K column outputs for O(1) box queries.
             using var pyramid = new ColumnIntervalPyramid(colValues, gridSide, minLeafLevel, levels, k);
@@ -378,7 +378,7 @@ public static class Voxtree64Compiler
         float[] colValues = ArrayPool<float>.Shared.Rent(colTotal * k);
         try
         {
-            EvaluateColumnGridSimd(columnGraph, colCtx, gridSide, colWorldStep, k, colValues);
+            EvaluateColumnGridSimd(columnGraph, colCtx, gridSide, colWorldStep, k, colValues, parallel: parallel);
             using var pyramid = new ColumnIntervalPyramid(colValues, gridSide, minLeafLevel, levels, k);
 
             var state = StagedTerrainSamplerState.Acquire(
@@ -692,11 +692,13 @@ public static class Voxtree64Compiler
         float colStep,
         int k,
         float[] colValues,
-        bool columnIs3D = false)
+        bool columnIs3D = false,
+        bool parallel = true)
     {
         int colTotal = gridSide * gridSide;
-        // Only pay thread-pool barrier cost when the 2D column grid exceeds 128x128 (16,384 columns).
-        if (colTotal >= 16_384 && Environment.ProcessorCount > 1)
+        // Coarse-strip parallel dispatch from 64x64 (4,096 columns) upward (PAR-05):
+        // 8 strips of 8 contiguous rows (2 KiB / 32 cache lines per strip, zero false sharing).
+        if (parallel && colTotal >= 4_096 && gridSide >= 64 && Environment.ProcessorCount > 1)
         {
             EvaluateColumnGridParallel(colGraph, colCtx, gridSide, colStep, k, colValues, columnIs3D);
             return;
@@ -746,29 +748,41 @@ public static class Voxtree64Compiler
         bool useCompiled = colCtx.HasCompiledGridRowKernel && gridSide >= 8 && k <= 16;
         int vecs = gridSide >> 3;
         int tailStart = vecs << 3;
+        int maxStrips = Math.Min(16, Environment.ProcessorCount);
+        int stripCount = Math.Clamp(gridSide >> 3, 2, Math.Max(2, maxStrips));
+        int rowsPerStrip = (gridSide + stripCount - 1) / stripCount;
 
-        Parallel.For(0, gridSide, gz =>
+        Parallel.For(0, stripCount, strip =>
         {
+            int zStart = strip * rowsPerStrip;
+            int zEnd = Math.Min(gridSide, zStart + rowsPerStrip);
+            if (zStart >= zEnd) return;
+
             if (useCompiled)
             {
                 fixed (float* colBase = colValues)
                 {
                     float** rowPtrs = stackalloc float*[16];
-                    nuint rowOff = (nuint)(uint)(gz * gridSide);
-                    for (int c = 0; c < k; c++)
-                        rowPtrs[c] = colBase + (nuint)(uint)(c * colTotal) + rowOff;
-                    float rowCoord = gz * colStep;
-                    if (columnIs3D)
-                        colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, 0f, rowCoord, rowPtrs, vecs);
-                    else
-                        colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, rowCoord, 0f, rowPtrs, vecs);
+                    for (int gz = zStart; gz < zEnd; gz++)
+                    {
+                        nuint rowOff = (nuint)(uint)(gz * gridSide);
+                        for (int c = 0; c < k; c++)
+                            rowPtrs[c] = colBase + (nuint)(uint)(c * colTotal) + rowOff;
+                        float rowCoord = gz * colStep;
+                        if (columnIs3D)
+                            colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, 0f, rowCoord, rowPtrs, vecs);
+                        else
+                            colCtx.EvaluateCompiledGridRowAvx2(0f, colStep, rowCoord, 0f, rowPtrs, vecs);
+
+                        if (tailStart < gridSide)
+                            EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, tailStart, columnIs3D);
+                    }
                 }
-                if (tailStart < gridSide)
-                    EvaluateColumnRowScalarTail(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, tailStart, columnIs3D);
             }
             else
             {
-                EvaluateColumnRowFallback(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, columnIs3D);
+                for (int gz = zStart; gz < zEnd; gz++)
+                    EvaluateColumnRowFallback(colGraph, colCtx, gridSide, colTotal, colStep, k, colValues, gz, columnIs3D);
             }
         });
     }
