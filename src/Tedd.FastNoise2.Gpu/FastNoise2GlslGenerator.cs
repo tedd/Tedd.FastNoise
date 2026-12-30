@@ -77,7 +77,7 @@ const float FN2_G2 = 0.2113248654051871;
 const float FN2_SIMPLEX_SCALE_2D = 70.148058;
 const float FN2_F3 = 0.3333333432674408;
 const float FN2_G3 = 0.1666666716337204;
-const float FN2_SIMPLEX_SCALE_3D = 28.0;
+const float FN2_SIMPLEX_SCALE_3D = 27.32;
 const float FN2_RIDGED_BIAS = 0.34;
 
 struct Fn2OctaveFrame {
@@ -227,9 +227,9 @@ float fn2_value3(uint seed, uint bpx, uint bpy, uint bpz, float ux, float uy, fl
 }
 
 float fn2_simplexCorner3(uint seed, uint xp, uint yp, uint zp, float dx, float dy, float dz) {
-    float a = max(0.0, 0.6 - dx*dx - dy*dy - dz*dz);
+    float a = max(0.0, 0.5 - dx*dx - dy*dy - dz*dz);
     float a2 = a * a;
-    return (a2 * a2) * fn2_gradDot3(seed, xp, yp, zp, dx, dy, dz);
+    return (a2 * a) * fn2_gradDot3(seed, xp, yp, zp, dx, dy, dz);
 }
 
 float fn2_simplex3(uint seed, uint bpx, uint bpy, uint bpz, float xs, float ys, float zs) {

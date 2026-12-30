@@ -185,7 +185,7 @@ public sealed class FastNoise2CoreAndTreeTests
             double sum = 0;
             for (int z = 0; z < 64; z++)
                 for (int x = 0; x < 64; x++)
-                    sum += gen.GetNoise(-2048 + x * 64.0, -2048 + z * 64.0, step) * 120.0;
+                    sum += gen.GetNoise2D(-2048 + x * 64.0, -2048 + z * 64.0, step) * 120.0;
             return sum / (64 * 64);
         }
 
@@ -442,5 +442,170 @@ public sealed class FastNoise2CoreAndTreeTests
         var volSolidSpan = new Tree64Span<ushort>(byteBuf.AsSpan(0, volSolidLen));
         Assert.Equal(Tree64StorageKind.Uniform, volSolidSpan.StorageKind);
         Assert.Equal((ushort)4, volSolidSpan.Get(12, 34, 56));
+    }
+
+    [Fact]
+    public void GetNoiseOverloadsBind3DUnambiguouslyForIntFloatAndDoubleCoordinates()
+    {
+        var gen = new FastNoiseGenerator2(1337)
+        {
+            NoiseType = NoiseType2.Simplex,
+            FractalType = FractalType2.FBm,
+            Frequency = 0.05f,
+            Octaves = 3,
+            Lod = LodPolicy2.Disabled
+        };
+
+        int ix = 17, iy = -23, iz = 41;
+        float fx = ix, fy = iy, fz = iz;
+        double dx = ix, dy = iy, dz = iz;
+
+        float expected2D = gen.GetNoise2D(dx, dy);
+        float expected3D = gen.GetNoise3D(dx, dy, dz);
+        Assert.NotEqual(expected2D, expected3D);
+
+        // 2-argument calls always bind to 2D:
+        Assert.Equal(expected2D, gen.GetNoise(ix, iy));
+        Assert.Equal(expected2D, gen.GetNoise(fx, fy));
+        Assert.Equal(expected2D, gen.GetNoise(dx, dy));
+
+        // 3-argument calls with int, float, mixed, or double always bind to 3D (never 2D with z as step!):
+        Assert.Equal(expected3D, gen.GetNoise(ix, iy, iz));
+        Assert.Equal(expected3D, gen.GetNoise(fx, fy, fz));
+        Assert.Equal(expected3D, gen.GetNoise(dx, dy, iz));
+        Assert.Equal(expected3D, gen.GetNoise(dx, dy, fz));
+        Assert.Equal(expected3D, gen.GetNoise(dx, dy, dz));
+        Assert.Equal(expected3D, gen.GetNoise(ix, iy, iz, 0f));
+
+        // Explicit 2D LOD step still works via GetNoise2D:
+        var lodGen = new FastNoiseGenerator2(1337)
+        {
+            NoiseType = NoiseType2.Gradient,
+            FractalType = FractalType2.FBm,
+            Frequency = 0.02f,
+            Octaves = 6,
+            Lod = LodPolicy2.Automatic
+        };
+        Assert.NotEqual(lodGen.GetNoise2D(dx, dy, step: 1f), lodGen.GetNoise2D(dx, dy, step: 64f));
+
+        // Same overload safety on NoiseStack2 and CompiledNoiseStack2:
+        var stack = new NoiseStack2 { Lod = LodPolicy2.Disabled }.Add(gen);
+        var compiled = stack.Compile();
+
+        float stack2D = stack.GetNoise2D(dx, dy);
+        float stack3D = stack.GetNoise3D(dx, dy, dz);
+        Assert.NotEqual(stack2D, stack3D);
+
+        Assert.Equal(stack2D, stack.GetNoise(ix, iy));
+        Assert.Equal(stack2D, stack.GetNoise(fx, fy));
+        Assert.Equal(stack3D, stack.GetNoise(ix, iy, iz));
+        Assert.Equal(stack3D, stack.GetNoise(fx, fy, fz));
+        Assert.Equal(stack3D, stack.GetNoise(dx, dy, iz));
+        Assert.Equal(stack3D, stack.GetNoise(dx, dy, fz));
+        Assert.Equal(stack3D, stack.GetNoise(dx, dy, dz));
+        Assert.Equal(stack3D, stack.GetNoise(ix, iy, iz, 0f));
+
+        Assert.Equal(stack2D, compiled.GetNoise(ix, iy));
+        Assert.Equal(stack2D, compiled.GetNoise(fx, fy));
+        Assert.Equal(stack2D, compiled.GetNoise2D(dx, dy));
+        Assert.Equal(stack3D, compiled.GetNoise(ix, iy, iz));
+        Assert.Equal(stack3D, compiled.GetNoise(fx, fy, fz));
+        Assert.Equal(stack3D, compiled.GetNoise(dx, dy, iz));
+        Assert.Equal(stack3D, compiled.GetNoise(dx, dy, fz));
+        Assert.Equal(stack3D, compiled.GetNoise(dx, dy, dz));
+        Assert.Equal(stack3D, compiled.GetNoise(ix, iy, iz, 0f));
+        Assert.Equal(stack3D, compiled.GetNoise3D(dx, dy, dz));
+    }
+
+    [Fact]
+    public void Simplex3IsC2ContinuousAcrossTetrahedronFacesAndMatchesPointVsRunAnchoring()
+    {
+        // 1. Direct C^0/C^1 continuity across exact tetrahedron faces (x0==y0, y0==z0, x0==z0)
+        // including the exact altitude foot (u=0.5, v=0 => d^2=0.5) where 0.6f jumped by up to 0.0056:
+        const double eps = 1e-5;
+        double[] faceTestsX = [0.5, 0.25, 0.75, 0.5, 0.0];
+        double[] faceTestsY = [0.5, 0.25, 0.75, 0.0, 0.5];
+        double[] faceTestsZ = [0.0, 0.5, 0.25, 0.5, 0.5];
+
+        for (int seed = 1; seed <= 32; seed++)
+        {
+            var gen = new FastNoiseGenerator2(seed)
+            {
+                NoiseType = NoiseType2.Simplex,
+                FractalType = FractalType2.None,
+                Frequency = 1.0f,
+                Lod = LodPolicy2.Disabled
+            };
+
+            for (int p = 0; p < faceTestsX.Length; p++)
+            {
+                // Unskew skewed coordinates (xi, yi, zi) into world coordinates (x, y, z) = (xi, yi, zi) - (xi+yi+zi)/6:
+                double xi = faceTestsX[p], yi = faceTestsY[p], zi = faceTestsZ[p];
+                double t = (xi + yi + zi) / 6.0;
+                double wx = xi - t, wy = yi - t, wz = zi - t;
+
+                // Perturb across all three internal face normals (1,-1,0), (0,1,-1), (1,0,-1):
+                var sp = gen.GetNoiseWithDerivatives(wx + eps, wy - eps, wz);
+                var sm = gen.GetNoiseWithDerivatives(wx - eps, wy + eps, wz);
+                Assert.True(MathF.Abs(sp.Value - sm.Value) < 3e-4f,
+                    $"Seed {seed} face pt {p}: value jump {MathF.Abs(sp.Value - sm.Value)} across x0==y0");
+                Assert.True(MathF.Abs(sp.Dx - sm.Dx) < 5e-3f && MathF.Abs(sp.Dy - sm.Dy) < 5e-3f && MathF.Abs(sp.Dz - sm.Dz) < 5e-3f,
+                    $"Seed {seed} face pt {p}: derivative jump ({sp.Dx - sm.Dx}, {sp.Dy - sm.Dy}, {sp.Dz - sm.Dz})");
+
+                var sp2 = gen.GetNoiseWithDerivatives(wx + eps, wy, wz - eps);
+                var sm2 = gen.GetNoiseWithDerivatives(wx - eps, wy, wz + eps);
+                Assert.True(MathF.Abs(sp2.Value - sm2.Value) < 3e-4f,
+                    $"Seed {seed} face pt {p}: value jump {MathF.Abs(sp2.Value - sm2.Value)} across x0==z0");
+
+                // Also verify EvaluateBoxBounds3D centered directly on the tetrahedron face never underestimates:
+                FloatInterval box = gen.EvaluateBoxBounds3D(wx, wy, wz, boxSide: 0.05f, evalStep: 0f);
+                Assert.True(sp.Value >= box.Min && sp.Value <= box.Max);
+                Assert.True(sm.Value >= box.Min && sm.Value <= box.Max);
+                Assert.True(sp2.Value >= box.Min && sp2.Value <= box.Max);
+                Assert.True(sm2.Value >= box.Min && sm2.Value <= box.Max);
+            }
+        }
+
+        // 2. Exact Forcecraft voxel parity regression: (54, -499925, 4) with freq=0.02 where (wx - wz) * 0.02 == 1.0
+        // lands directly on the x0 == z0 tetrahedron face; point-anchored GetNoise and run-anchored FillPoints3D / Fill must agree tightly.
+        const int targetX = 54, targetY = -499_925, targetZ = 4;
+        double[] runX = new double[64], runY = new double[64], runZ = new double[64];
+        for (int i = 0; i < 64; i++)
+        {
+            runX[i] = targetX - 20 + i;
+            runY[i] = targetY - 12 + (i % 24);
+            runZ[i] = targetZ - 16 + (i % 32);
+        }
+        runX[20] = targetX;
+        runY[20] = targetY;
+        runZ[20] = targetZ;
+
+        var batchOut = new float[64];
+        var region = new WorldRegion3D(targetX - 4, targetY - 4, targetZ - 4, 9, 9, 9, Step: 1f);
+        var gridOut = new float[region.SampleCount];
+        int gridIdx = 4 + 9 * (4 + 9 * 4);
+
+        for (int seed = 1; seed <= 128; seed++)
+        {
+            var gen = new FastNoiseGenerator2(seed)
+            {
+                NoiseType = NoiseType2.Simplex,
+                FractalType = FractalType2.FBm,
+                Octaves = 3,
+                Frequency = 0.02f,
+                Lod = LodPolicy2.Disabled
+            };
+            var g = new ProceduralGraph2();
+            var compiled = g.Compile(g.Noise3D(gen, g.Input(0), g.Input(1), g.Input(2), step: 0f));
+
+            float pointVal = gen.GetNoise(targetX, targetY, targetZ);
+            compiled.FillPoints3D(runX, runY, runZ, batchOut, backend: NoiseBackend2.Simd);
+            gen.Fill(gridOut, region, NoiseBackend2.Simd);
+
+            Assert.True(MathF.Abs(pointVal - batchOut[20]) < 2e-5f,
+                $"Seed {seed}: point={pointVal} vs FillPoints3D={batchOut[20]} (diff={MathF.Abs(pointVal - batchOut[20])})");
+            Assert.True(MathF.Abs(pointVal - gridOut[gridIdx]) < 2e-5f,
+                $"Seed {seed}: point={pointVal} vs Fill={gridOut[gridIdx]} (diff={MathF.Abs(pointVal - gridOut[gridIdx])})");
+        }
     }
 }

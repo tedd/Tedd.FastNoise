@@ -361,7 +361,6 @@ public sealed partial class CompiledGraph2
             NoiseType2.Value => 12.0f,
             _ => 0f
         };
-        float simplexFacePad = noiseType == NoiseType2.Simplex ? 1.5e-4f : 0f;
         bool canUseTaylor = erosionStrength <= 0f && noiseType != NoiseType2.Cellular;
         FloatInterval total = new(0f, 0f);
 
@@ -381,7 +380,7 @@ public sealed partial class CompiledGraph2
                 FastNoiseGenerator2.SampleSingleFrame3DWithDeriv<ScalarOps2, float, int>(
                     in f, noiseType, FractalType2.None, false, lcx, lcy, lcz,
                     out float cVal, out float wx, out float wy, out float wz);
-                float taylorSwing = (MathF.Abs(wx) + MathF.Abs(wy) + MathF.Abs(wz)) * halfSide + quadRem + simplexFacePad;
+                float taylorSwing = (MathF.Abs(wx) + MathF.Abs(wy) + MathF.Abs(wz)) * halfSide + quadRem;
                 float swing = MathF.Min(lipSwing, taylorSwing);
                 raw = new FloatInterval(MathF.Max(-hardAmp, cVal - swing), MathF.Min(hardAmp, cVal + swing));
             }
@@ -481,7 +480,6 @@ public sealed partial class CompiledGraph2
             NoiseType2.Value => 12.0f,
             _ => 0f
         };
-        float simplexFacePad = noiseType == NoiseType2.Simplex ? 1.5e-4f : 0f;
         bool canUseTaylor = erosionStrength <= 0f && noiseType != NoiseType2.Cellular;
         FloatInterval total = new(0f, 0f);
 
@@ -523,7 +521,7 @@ public sealed partial class CompiledGraph2
                 float wx = dlx * t.M00 + dly * t.M10 + dlz * t.M20;
                 float wy = dlx * t.M01 + dly * t.M11 + dlz * t.M21;
                 float wz = dlx * t.M02 + dly * t.M12 + dlz * t.M22;
-                float taylorSwing = MathF.Abs(wx) * hx + MathF.Abs(wy) * hy + MathF.Abs(wz) * hz + quadRem + simplexFacePad;
+                float taylorSwing = MathF.Abs(wx) * hx + MathF.Abs(wy) * hy + MathF.Abs(wz) * hz + quadRem;
                 float swing = MathF.Min(lipSwing, taylorSwing);
                 raw = new FloatInterval(MathF.Max(-hardAmp, cVal - swing), MathF.Min(hardAmp, cVal + swing));
             }
@@ -1284,6 +1282,12 @@ public sealed partial class CompiledGraph2
             get => Graph._brick64Kernel is not null;
         }
 
+        internal bool HasCompiledIntervalBrick64Kernel
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Graph._intervalBrick64Kernel is not null;
+        }
+
         internal bool HasCompiledGridRowKernel
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1298,6 +1302,22 @@ public sealed partial class CompiledGraph2
             fixed (OctaveOrigin* pOrigins = Origins)
             {
                 Graph._brick64Kernel!(pTemplates, pOrigins, OriginXf, OriginYf, OriginZf, bx0, by0, bz0, vStep, extraCol16Ptrs, out64);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal unsafe void EvaluateCompiledIntervalBrick64Avx2(
+            float bx0, float by0, float bz0, float childStep, float extent,
+            float** extraColMin16Ptrs, float** extraColMax16Ptrs,
+            float* outLo64, float* outHi64)
+        {
+            fixed (GraphOctaveTemplate* pTemplates = Graph._octaves)
+            fixed (OctaveOrigin* pOrigins = Origins)
+            {
+                Graph._intervalBrick64Kernel!(
+                    pTemplates, pOrigins, OriginXf, OriginYf, OriginZf,
+                    bx0, by0, bz0, childStep, extent,
+                    extraColMin16Ptrs, extraColMax16Ptrs, outLo64, outHi64);
             }
         }
 

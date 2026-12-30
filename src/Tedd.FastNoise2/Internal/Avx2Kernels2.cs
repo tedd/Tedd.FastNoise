@@ -29,7 +29,7 @@ internal static unsafe class Avx2Kernels2
     private const float G2 = 0.2113248654051871f;
     private const float SimplexScale2D = 70.148058f;
     private const float G3 = 1f / 6f;
-    private const float SimplexScale3D = 28.0f;
+    private const float SimplexScale3D = 27.32f;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Ramp(float start, float step) =>
@@ -436,9 +436,9 @@ internal static unsafe class Avx2Kernels2
         Vector256<float> dx, Vector256<float> dy, Vector256<float> dz)
     {
         Vector256<float> a = Avx.Max(Vector256<float>.Zero,
-            Fma.MultiplyAddNegated(dz, dz, Fma.MultiplyAddNegated(dy, dy, Fma.MultiplyAddNegated(dx, dx, Vector256.Create(0.6f)))));
+            Fma.MultiplyAddNegated(dz, dz, Fma.MultiplyAddNegated(dy, dy, Fma.MultiplyAddNegated(dx, dx, Vector256.Create(0.5f)))));
         Vector256<float> a2 = Avx.Multiply(a, a);
-        return Avx.Multiply(Avx.Multiply(a2, a2), GradDot3(seed, xp, yp, zp, dx, dy, dz));
+        return Avx.Multiply(Avx.Multiply(a2, a), GradDot3(seed, xp, yp, zp, dx, dy, dz));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1370,5 +1370,751 @@ internal static unsafe class Avx2Kernels2
                 }
             }
         }
+    }
+
+    // =========================================================================
+    // 8-Wide AVX2+FMA Analytical Derivatives & Batch Interval Noise Bounds
+    // =========================================================================
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SmoothCurveWithDeriv(
+        Vector256<float> t, bool useHermite, out Vector256<float> u, out Vector256<float> du)
+    {
+        Vector256<float> t2 = Avx.Multiply(t, t);
+        if (useHermite)
+        {
+            u = Avx.Multiply(t2, Fma.MultiplyAddNegated(t, Vector256.Create(2f), Vector256.Create(3f)));
+            du = Avx.Multiply(Vector256.Create(6f), Avx.Subtract(t, t2));
+            return;
+        }
+        Vector256<float> poly = Fma.MultiplyAdd(t, Fma.MultiplyAdd(t, Vector256.Create(6f), Vector256.Create(-15f)), Vector256.Create(10f));
+        u = Avx.Multiply(Avx.Multiply(t2, t), poly);
+        du = Avx.Multiply(Avx.Multiply(Vector256.Create(30f), t2), Fma.MultiplyAdd(t, Avx.Subtract(t, Vector256.Create(2f)), Vector256.Create(1f)));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void GradVecAndDot3(
+        Vector256<int> seed, Vector256<int> xp, Vector256<int> yp, Vector256<int> zp,
+        Vector256<float> xd, Vector256<float> yd, Vector256<float> zd,
+        out Vector256<float> gx, out Vector256<float> gy, out Vector256<float> gz, out Vector256<float> dot)
+    {
+        Vector256<int> h = Hash3(seed, xp, yp, zp);
+        Vector256<int> h1 = Avx2.ShiftLeftLogical(h, 1);
+        Vector256<int> h2 = Avx2.ShiftLeftLogical(h, 2);
+        Vector256<float> one = Vector256.Create(1f);
+        gx = FlipSign(one, h);
+        gy = FlipSign(one, h1);
+        gz = FlipSign(one, h2);
+        dot = Avx.Add(Avx.Add(FlipSign(xd, h), FlipSign(yd, h1)), FlipSign(zd, h2));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SampleGradient3WithDeriv(
+        Vector256<int> seed, Vector256<int> bpx, Vector256<int> bpy, Vector256<int> bpz,
+        Vector256<float> ux, Vector256<float> uy, Vector256<float> uz, bool useHermite,
+        out Vector256<float> value, out Vector256<float> dlx, out Vector256<float> dly, out Vector256<float> dlz)
+    {
+        Vector256<float> fx = Avx.Floor(ux);
+        Vector256<float> fy = Avx.Floor(uy);
+        Vector256<float> fz = Avx.Floor(uz);
+        Vector256<int> ix = Avx.ConvertToVector256Int32WithTruncation(fx);
+        Vector256<int> iy = Avx.ConvertToVector256Int32WithTruncation(fy);
+        Vector256<int> iz = Avx.ConvertToVector256Int32WithTruncation(fz);
+
+        Vector256<float> xd0 = Avx.Subtract(ux, fx);
+        Vector256<float> yd0 = Avx.Subtract(uy, fy);
+        Vector256<float> zd0 = Avx.Subtract(uz, fz);
+        Vector256<float> one = Vector256.Create(1f);
+        Vector256<float> xd1 = Avx.Subtract(xd0, one);
+        Vector256<float> yd1 = Avx.Subtract(yd0, one);
+        Vector256<float> zd1 = Avx.Subtract(zd0, one);
+
+        SmoothCurveWithDeriv(xd0, useHermite, out var sx, out var dsx);
+        SmoothCurveWithDeriv(yd0, useHermite, out var sy, out var dsy);
+        SmoothCurveWithDeriv(zd0, useHermite, out var sz, out var dsz);
+
+        Vector256<int> px = Vector256.Create(PrimeX);
+        Vector256<int> py = Vector256.Create(PrimeY);
+        Vector256<int> pz = Vector256.Create(PrimeZ);
+        Vector256<int> x0 = Avx2.Add(bpx, Avx2.MultiplyLow(ix, px));
+        Vector256<int> y0 = Avx2.Add(bpy, Avx2.MultiplyLow(iy, py));
+        Vector256<int> z0 = Avx2.Add(bpz, Avx2.MultiplyLow(iz, pz));
+        Vector256<int> x1 = Avx2.Add(x0, px);
+        Vector256<int> y1 = Avx2.Add(y0, py);
+        Vector256<int> z1 = Avx2.Add(z0, pz);
+
+        GradVecAndDot3(seed, x0, y0, z0, xd0, yd0, zd0, out var gx000, out var gy000, out var gz000, out var c000);
+        GradVecAndDot3(seed, x1, y0, z0, xd1, yd0, zd0, out var gx100, out var gy100, out var gz100, out var c100);
+        Vector256<float> dc00 = Avx.Subtract(c100, c000);
+        Vector256<float> xf00 = Fma.MultiplyAdd(sx, dc00, c000);
+        Vector256<float> gx00 = Lerp(gx000, gx100, sx);
+        Vector256<float> gy00 = Lerp(gy000, gy100, sx);
+        Vector256<float> gz00 = Lerp(gz000, gz100, sx);
+
+        GradVecAndDot3(seed, x0, y1, z0, xd0, yd1, zd0, out var gx010, out var gy010, out var gz010, out var c010);
+        GradVecAndDot3(seed, x1, y1, z0, xd1, yd1, zd0, out var gx110, out var gy110, out var gz110, out var c110);
+        Vector256<float> dc10 = Avx.Subtract(c110, c010);
+        Vector256<float> xf10 = Fma.MultiplyAdd(sx, dc10, c010);
+        Vector256<float> dy0 = Avx.Subtract(xf10, xf00);
+        Vector256<float> yf0 = Fma.MultiplyAdd(sy, dy0, xf00);
+        Vector256<float> dcx0 = Lerp(dc00, dc10, sy);
+        Vector256<float> gx0 = Lerp(gx00, Lerp(gx010, gx110, sx), sy);
+        Vector256<float> gy0 = Lerp(gy00, Lerp(gy010, gy110, sx), sy);
+        Vector256<float> gz0 = Lerp(gz00, Lerp(gz010, gz110, sx), sy);
+
+        GradVecAndDot3(seed, x0, y0, z1, xd0, yd0, zd1, out var gx001, out var gy001, out var gz001, out var c001);
+        GradVecAndDot3(seed, x1, y0, z1, xd1, yd0, zd1, out var gx101, out var gy101, out var gz101, out var c101);
+        Vector256<float> dc01 = Avx.Subtract(c101, c001);
+        Vector256<float> xf01 = Fma.MultiplyAdd(sx, dc01, c001);
+        Vector256<float> gx01 = Lerp(gx001, gx101, sx);
+        Vector256<float> gy01 = Lerp(gy001, gy101, sx);
+        Vector256<float> gz01 = Lerp(gz001, gz101, sx);
+
+        GradVecAndDot3(seed, x0, y1, z1, xd0, yd1, zd1, out var gx011, out var gy011, out var gz011, out var c011);
+        GradVecAndDot3(seed, x1, y1, z1, xd1, yd1, zd1, out var gx111, out var gy111, out var gz111, out var c111);
+        Vector256<float> dc11 = Avx.Subtract(c111, c011);
+        Vector256<float> xf11 = Fma.MultiplyAdd(sx, dc11, c011);
+        Vector256<float> dy1 = Avx.Subtract(xf11, xf01);
+        Vector256<float> yf1 = Fma.MultiplyAdd(sy, dy1, xf01);
+        Vector256<float> dcx1 = Lerp(dc01, dc11, sy);
+        Vector256<float> gx1 = Lerp(gx01, Lerp(gx011, gx111, sx), sy);
+        Vector256<float> gy1 = Lerp(gy01, Lerp(gy011, gy111, sx), sy);
+        Vector256<float> gz1 = Lerp(gz01, Lerp(gz011, gz111, sx), sy);
+
+        Vector256<float> dz = Avx.Subtract(yf1, yf0);
+        Vector256<float> scale = Vector256.Create(GradScale3D);
+        value = Avx.Multiply(Fma.MultiplyAdd(sz, dz, yf0), scale);
+        dlx = Avx.Multiply(Fma.MultiplyAdd(dsx, Lerp(dcx0, dcx1, sz), Lerp(gx0, gx1, sz)), scale);
+        dly = Avx.Multiply(Fma.MultiplyAdd(dsy, Lerp(dy0, dy1, sz), Lerp(gy0, gy1, sz)), scale);
+        dlz = Avx.Multiply(Fma.MultiplyAdd(dsz, dz, Lerp(gz0, gz1, sz)), scale);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SampleValue3WithDeriv(
+        Vector256<int> seed, Vector256<int> bpx, Vector256<int> bpy, Vector256<int> bpz,
+        Vector256<float> ux, Vector256<float> uy, Vector256<float> uz,
+        out Vector256<float> value, out Vector256<float> dlx, out Vector256<float> dly, out Vector256<float> dlz)
+    {
+        Vector256<float> fx = Avx.Floor(ux);
+        Vector256<float> fy = Avx.Floor(uy);
+        Vector256<float> fz = Avx.Floor(uz);
+        Vector256<int> ix = Avx.ConvertToVector256Int32WithTruncation(fx);
+        Vector256<int> iy = Avx.ConvertToVector256Int32WithTruncation(fy);
+        Vector256<int> iz = Avx.ConvertToVector256Int32WithTruncation(fz);
+
+        SmoothCurveWithDeriv(Avx.Subtract(ux, fx), useHermite: true, out var sx, out var dsx);
+        SmoothCurveWithDeriv(Avx.Subtract(uy, fy), useHermite: true, out var sy, out var dsy);
+        SmoothCurveWithDeriv(Avx.Subtract(uz, fz), useHermite: true, out var sz, out var dsz);
+
+        Vector256<int> px = Vector256.Create(PrimeX);
+        Vector256<int> py = Vector256.Create(PrimeY);
+        Vector256<int> pz = Vector256.Create(PrimeZ);
+        Vector256<int> x0 = Avx2.Add(bpx, Avx2.MultiplyLow(ix, px));
+        Vector256<int> y0 = Avx2.Add(bpy, Avx2.MultiplyLow(iy, py));
+        Vector256<int> z0 = Avx2.Add(bpz, Avx2.MultiplyLow(iz, pz));
+        Vector256<int> x1 = Avx2.Add(x0, px);
+        Vector256<int> y1 = Avx2.Add(y0, py);
+        Vector256<int> z1 = Avx2.Add(z0, pz);
+        Vector256<float> sc = Vector256.Create(IntToUnit);
+
+        Vector256<float> v000 = Avx.Multiply(Avx.ConvertToVector256Single(Hash3(seed, x0, y0, z0)), sc);
+        Vector256<float> v100 = Avx.Multiply(Avx.ConvertToVector256Single(Hash3(seed, x1, y0, z0)), sc);
+        Vector256<float> dx00 = Avx.Subtract(v100, v000);
+        Vector256<float> xf00 = Fma.MultiplyAdd(sx, dx00, v000);
+
+        Vector256<float> v010 = Avx.Multiply(Avx.ConvertToVector256Single(Hash3(seed, x0, y1, z0)), sc);
+        Vector256<float> v110 = Avx.Multiply(Avx.ConvertToVector256Single(Hash3(seed, x1, y1, z0)), sc);
+        Vector256<float> dx10 = Avx.Subtract(v110, v010);
+        Vector256<float> xf10 = Fma.MultiplyAdd(sx, dx10, v010);
+        Vector256<float> dy0 = Avx.Subtract(xf10, xf00);
+        Vector256<float> yf0 = Fma.MultiplyAdd(sy, dy0, xf00);
+        Vector256<float> dcx0 = Lerp(dx00, dx10, sy);
+
+        Vector256<float> v001 = Avx.Multiply(Avx.ConvertToVector256Single(Hash3(seed, x0, y0, z1)), sc);
+        Vector256<float> v101 = Avx.Multiply(Avx.ConvertToVector256Single(Hash3(seed, x1, y0, z1)), sc);
+        Vector256<float> dx01 = Avx.Subtract(v101, v001);
+        Vector256<float> xf01 = Fma.MultiplyAdd(sx, dx01, v001);
+
+        Vector256<float> v011 = Avx.Multiply(Avx.ConvertToVector256Single(Hash3(seed, x0, y1, z1)), sc);
+        Vector256<float> v111 = Avx.Multiply(Avx.ConvertToVector256Single(Hash3(seed, x1, y1, z1)), sc);
+        Vector256<float> dx11 = Avx.Subtract(v111, v011);
+        Vector256<float> xf11 = Fma.MultiplyAdd(sx, dx11, v011);
+        Vector256<float> dy1 = Avx.Subtract(xf11, xf01);
+        Vector256<float> yf1 = Fma.MultiplyAdd(sy, dy1, xf01);
+        Vector256<float> dcx1 = Lerp(dx01, dx11, sy);
+
+        Vector256<float> dz = Avx.Subtract(yf1, yf0);
+        value = Fma.MultiplyAdd(sz, dz, yf0);
+        dlx = Avx.Multiply(dsx, Lerp(dcx0, dcx1, sz));
+        dly = Avx.Multiply(dsy, Lerp(dy0, dy1, sz));
+        dlz = Avx.Multiply(dsz, dz);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SimplexCorner3Deriv(
+        Vector256<int> seed, Vector256<int> xp, Vector256<int> yp, Vector256<int> zp,
+        Vector256<float> qx, Vector256<float> qy, Vector256<float> qz,
+        ref Vector256<float> val, ref Vector256<float> dx, ref Vector256<float> dy, ref Vector256<float> dz)
+    {
+        Vector256<float> a = Avx.Max(Vector256<float>.Zero,
+            Fma.MultiplyAddNegated(qz, qz, Fma.MultiplyAddNegated(qy, qy, Fma.MultiplyAddNegated(qx, qx, Vector256.Create(0.5f)))));
+        Vector256<float> a2 = Avx.Multiply(a, a);
+        Vector256<float> a3 = Avx.Multiply(a2, a);
+        GradVecAndDot3(seed, xp, yp, zp, qx, qy, qz, out var gx, out var gy, out var gz, out var dot);
+        val = Fma.MultiplyAdd(a3, dot, val);
+        Vector256<float> k = Avx.Multiply(Vector256.Create(-6f), Avx.Multiply(a2, dot));
+        dx = Fma.MultiplyAdd(a3, gx, Fma.MultiplyAdd(k, qx, dx));
+        dy = Fma.MultiplyAdd(a3, gy, Fma.MultiplyAdd(k, qy, dy));
+        dz = Fma.MultiplyAdd(a3, gz, Fma.MultiplyAdd(k, qz, dz));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SampleSimplex3WithDeriv(
+        Vector256<int> seed, Vector256<int> bpx, Vector256<int> bpy, Vector256<int> bpz,
+        Vector256<float> xs, Vector256<float> ys, Vector256<float> zs,
+        out Vector256<float> value, out Vector256<float> dlx, out Vector256<float> dly, out Vector256<float> dlz)
+    {
+        Vector256<float> fi = Avx.Floor(xs);
+        Vector256<float> fj = Avx.Floor(ys);
+        Vector256<float> fk = Avx.Floor(zs);
+        Vector256<int> i = Avx.ConvertToVector256Int32WithTruncation(fi);
+        Vector256<int> j = Avx.ConvertToVector256Int32WithTruncation(fj);
+        Vector256<int> k = Avx.ConvertToVector256Int32WithTruncation(fk);
+
+        Vector256<float> xi = Avx.Subtract(xs, fi);
+        Vector256<float> yi = Avx.Subtract(ys, fj);
+        Vector256<float> zi = Avx.Subtract(zs, fk);
+        Vector256<float> g3 = Vector256.Create(G3);
+        Vector256<float> t = Avx.Multiply(Avx.Add(Avx.Add(xi, yi), zi), g3);
+
+        Vector256<float> x0 = Avx.Subtract(xi, t);
+        Vector256<float> y0 = Avx.Subtract(yi, t);
+        Vector256<float> z0 = Avx.Subtract(zi, t);
+
+        Vector256<float> xGeY = Avx.CompareGreaterThanOrEqual(x0, y0);
+        Vector256<float> yGeZ = Avx.CompareGreaterThanOrEqual(y0, z0);
+        Vector256<float> xGeZ = Avx.CompareGreaterThanOrEqual(x0, z0);
+
+        Vector256<float> allOnes = Vector256.Create(-1).AsSingle();
+        Vector256<float> i1m = Avx.And(xGeY, xGeZ);
+        Vector256<float> j1m = Avx.AndNot(xGeY, yGeZ);
+        Vector256<float> k1m = Avx.Xor(Avx.Or(i1m, j1m), allOnes);
+
+        Vector256<float> i2m = Avx.Or(xGeY, xGeZ);
+        Vector256<float> j2m = Avx.Or(Avx.Xor(xGeY, allOnes), yGeZ);
+        Vector256<float> k2m = Avx.Or(Avx.Xor(xGeZ, allOnes), Avx.Xor(yGeZ, allOnes));
+
+        Vector256<int> px = Vector256.Create(PrimeX);
+        Vector256<int> py = Vector256.Create(PrimeY);
+        Vector256<int> pz = Vector256.Create(PrimeZ);
+        Vector256<int> p0x = Avx2.Add(bpx, Avx2.MultiplyLow(i, px));
+        Vector256<int> p0y = Avx2.Add(bpy, Avx2.MultiplyLow(j, py));
+        Vector256<int> p0z = Avx2.Add(bpz, Avx2.MultiplyLow(k, pz));
+
+        Vector256<float> val = Vector256<float>.Zero, dx = Vector256<float>.Zero, dy = Vector256<float>.Zero, dz = Vector256<float>.Zero;
+        SimplexCorner3Deriv(seed, p0x, p0y, p0z, x0, y0, z0, ref val, ref dx, ref dy, ref dz);
+
+        Vector256<float> one = Vector256.Create(1f);
+        SimplexCorner3Deriv(seed,
+            Avx2.Add(p0x, Avx2.And(i1m.AsInt32(), px)),
+            Avx2.Add(p0y, Avx2.And(j1m.AsInt32(), py)),
+            Avx2.Add(p0z, Avx2.And(k1m.AsInt32(), pz)),
+            Avx.Add(Avx.Subtract(x0, Avx.And(i1m, one)), g3),
+            Avx.Add(Avx.Subtract(y0, Avx.And(j1m, one)), g3),
+            Avx.Add(Avx.Subtract(z0, Avx.And(k1m, one)), g3),
+            ref val, ref dx, ref dy, ref dz);
+
+        Vector256<float> g3_2 = Vector256.Create(2f * G3);
+        SimplexCorner3Deriv(seed,
+            Avx2.Add(p0x, Avx2.And(i2m.AsInt32(), px)),
+            Avx2.Add(p0y, Avx2.And(j2m.AsInt32(), py)),
+            Avx2.Add(p0z, Avx2.And(k2m.AsInt32(), pz)),
+            Avx.Add(Avx.Subtract(x0, Avx.And(i2m, one)), g3_2),
+            Avx.Add(Avx.Subtract(y0, Avx.And(j2m, one)), g3_2),
+            Avx.Add(Avx.Subtract(z0, Avx.And(k2m, one)), g3_2),
+            ref val, ref dx, ref dy, ref dz);
+
+        Vector256<float> step3 = Vector256.Create(3f * G3 - 1f);
+        SimplexCorner3Deriv(seed,
+            Avx2.Add(p0x, px), Avx2.Add(p0y, py), Avx2.Add(p0z, pz),
+            Avx.Add(x0, step3), Avx.Add(y0, step3), Avx.Add(z0, step3),
+            ref val, ref dx, ref dy, ref dz);
+
+        Vector256<float> unskew = Avx.Multiply(Avx.Add(Avx.Add(dx, dy), dz), g3);
+        Vector256<float> sc = Vector256.Create(SimplexScale3D);
+        value = Avx.Multiply(val, sc);
+        dlx = Avx.Multiply(Avx.Subtract(dx, unskew), sc);
+        dly = Avx.Multiply(Avx.Subtract(dy, unskew), sc);
+        dlz = Avx.Multiply(Avx.Subtract(dz, unskew), sc);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AccumulateShapedIntervalAvx2(
+        Vector256<float> rawLo, Vector256<float> rawHi,
+        FractalType2 ft, bool zm, float octAmp,
+        ref Vector256<float> totLo, ref Vector256<float> totHi)
+    {
+        Vector256<float> sLo, sHi;
+        if (ft == FractalType2.Ridged)
+        {
+            Vector256<float> zero = Vector256<float>.Zero;
+            Vector256<float> sign = Vector256.Create(-0.0f);
+            Vector256<float> hasZero = Avx.And(Avx.CompareLessThanOrEqual(rawLo, zero), Avx.CompareGreaterThanOrEqual(rawHi, zero));
+            Vector256<float> aLo = Avx.AndNot(sign, rawLo);
+            Vector256<float> aHi = Avx.AndNot(sign, rawHi);
+            Vector256<float> absLo = Avx.AndNot(hasZero, Avx.Min(aLo, aHi));
+            Vector256<float> absHi = Avx.Max(aLo, aHi);
+            Vector256<float> c = Vector256.Create(zm ? (1f - FastKernels2.RidgedZeroMeanBias) : 1f);
+            Vector256<float> two = Vector256.Create(2f);
+            sLo = Fma.MultiplyAddNegated(absHi, two, c);
+            sHi = Fma.MultiplyAddNegated(absLo, two, c);
+        }
+        else if (ft == FractalType2.Billow)
+        {
+            Vector256<float> zero = Vector256<float>.Zero;
+            Vector256<float> sign = Vector256.Create(-0.0f);
+            Vector256<float> hasZero = Avx.And(Avx.CompareLessThanOrEqual(rawLo, zero), Avx.CompareGreaterThanOrEqual(rawHi, zero));
+            Vector256<float> aLo = Avx.AndNot(sign, rawLo);
+            Vector256<float> aHi = Avx.AndNot(sign, rawHi);
+            Vector256<float> absLo = Avx.AndNot(hasZero, Avx.Min(aLo, aHi));
+            Vector256<float> absHi = Avx.Max(aLo, aHi);
+            Vector256<float> c = Vector256.Create(zm ? (-1f + FastKernels2.RidgedZeroMeanBias) : -1f);
+            Vector256<float> two = Vector256.Create(2f);
+            sLo = Fma.MultiplyAdd(absLo, two, c);
+            sHi = Fma.MultiplyAdd(absHi, two, c);
+        }
+        else
+        {
+            sLo = rawLo;
+            sHi = rawHi;
+        }
+
+        Vector256<float> vAmp = Vector256.Create(octAmp);
+        if (octAmp >= 0f)
+        {
+            totLo = Fma.MultiplyAdd(sLo, vAmp, totLo);
+            totHi = Fma.MultiplyAdd(sHi, vAmp, totHi);
+        }
+        else
+        {
+            totLo = Fma.MultiplyAdd(sHi, vAmp, totLo);
+            totHi = Fma.MultiplyAdd(sLo, vAmp, totHi);
+        }
+    }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void EvalIntervalGrad3Affine8(
+        Procedural.GraphOctaveTemplate* templates,
+        Procedural.OctaveOrigin* origins,
+        int octaveCount,
+        Vector256<float> cx, Vector256<float> cy, Vector256<float> cz,
+        float halfExtent,
+        out Vector256<float> outLo, out Vector256<float> outHi)
+    {
+        if (octaveCount <= 0) { outLo = Vector256<float>.Zero; outHi = Vector256<float>.Zero; return; }
+        FractalType2 fractalType = templates[0].FractalType;
+        float hardAmp = FastKernels2.HardMaxAmplitude3D(NoiseType2.Gradient);
+        float hardLip = FastKernels2.HardLipschitz3D(NoiseType2.Gradient);
+        const float halfHessian = 32.0f;
+
+        float constLo = 0f, constHi = 0f;
+        bool anyVec = false;
+        Vector256<float> totLo = Vector256<float>.Zero;
+        Vector256<float> totHi = Vector256<float>.Zero;
+
+        for (int o = 0; o < octaveCount; o++)
+        {
+            ref readonly var t = ref templates[o];
+            ref readonly var orig = ref origins[o];
+
+            float dp0 = (MathF.Abs(t.Pre00) + MathF.Abs(t.Pre01) + MathF.Abs(t.Pre02)) * halfExtent;
+            float dp1 = (MathF.Abs(t.Pre10) + MathF.Abs(t.Pre11) + MathF.Abs(t.Pre12)) * halfExtent;
+            float dp2 = (MathF.Abs(t.Pre20) + MathF.Abs(t.Pre21) + MathF.Abs(t.Pre22)) * halfExtent;
+            float rLat2 = dp0 * dp0 + dp1 * dp1 + dp2 * dp2;
+            float lipSwing = hardLip * MathF.Sqrt(rLat2);
+            float quadRem = halfHessian * rLat2;
+
+            if (lipSwing >= hardAmp && quadRem >= 0.45f * hardAmp)
+            {
+                var shaped = Procedural.CompiledGraph2.ShapeUnshapedInterval(
+                    new FloatInterval(-hardAmp, hardAmp), fractalType, t.ZeroMeanSub, t.Amplitude);
+                constLo += shaped.Min;
+                constHi += shaped.Max;
+                continue;
+            }
+
+            anyVec = true;
+            Vector256<float> ux = Fma.MultiplyAdd(cx, Vector256.Create(t.M00),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M01),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M02), Vector256.Create(orig.FracX))));
+            Vector256<float> uy = Fma.MultiplyAdd(cx, Vector256.Create(t.M10),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M11),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M12), Vector256.Create(orig.FracY))));
+            Vector256<float> uz = Fma.MultiplyAdd(cx, Vector256.Create(t.M20),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M21),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M22), Vector256.Create(orig.FracZ))));
+
+            Vector256<int> vSeed = Vector256.Create(t.Seed);
+            Vector256<int> vBpx = Vector256.Create(orig.BasePx);
+            Vector256<int> vBpy = Vector256.Create(orig.BasePy);
+            Vector256<int> vBpz = Vector256.Create(orig.BasePz);
+
+            Vector256<float> cVal, swing;
+            if (quadRem < 0.45f * hardAmp)
+            {
+                SampleGradient3WithDeriv(vSeed, vBpx, vBpy, vBpz, ux, uy, uz, t.UseHermite, out cVal, out var dlx, out var dly, out var dlz);
+                Vector256<float> wx = Fma.MultiplyAdd(dlx, Vector256.Create(t.M00),
+                    Fma.MultiplyAdd(dly, Vector256.Create(t.M10), Avx.Multiply(dlz, Vector256.Create(t.M20))));
+                Vector256<float> wy = Fma.MultiplyAdd(dlx, Vector256.Create(t.M01),
+                    Fma.MultiplyAdd(dly, Vector256.Create(t.M11), Avx.Multiply(dlz, Vector256.Create(t.M21))));
+                Vector256<float> wz = Fma.MultiplyAdd(dlx, Vector256.Create(t.M02),
+                    Fma.MultiplyAdd(dly, Vector256.Create(t.M12), Avx.Multiply(dlz, Vector256.Create(t.M22))));
+                Vector256<float> vSign = Vector256.Create(-0.0f);
+                Vector256<float> gradL1 = Avx.Add(Avx.Add(Avx.AndNot(vSign, wx), Avx.AndNot(vSign, wy)), Avx.AndNot(vSign, wz));
+                swing = Avx.Min(Vector256.Create(lipSwing), Fma.MultiplyAdd(gradL1, Vector256.Create(halfExtent), Vector256.Create(quadRem)));
+            }
+            else
+            {
+                cVal = SampleGradient3(vSeed, vBpx, vBpy, vBpz, ux, uy, uz, t.UseHermite);
+                swing = Vector256.Create(lipSwing);
+            }
+
+            Vector256<float> rawLo = Avx.Max(Vector256.Create(-hardAmp), Avx.Subtract(cVal, swing));
+            Vector256<float> rawHi = Avx.Min(Vector256.Create(hardAmp), Avx.Add(cVal, swing));
+            AccumulateShapedIntervalAvx2(rawLo, rawHi, fractalType, t.ZeroMeanSub, t.Amplitude, ref totLo, ref totHi);
+        }
+
+        FinalizeIntervalBounds8(anyVec, constLo, constHi, totLo, totHi, out outLo, out outHi);
+    }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void EvalIntervalSimplex3Affine8(
+        Procedural.GraphOctaveTemplate* templates,
+        Procedural.OctaveOrigin* origins,
+        int octaveCount,
+        Vector256<float> cx, Vector256<float> cy, Vector256<float> cz,
+        float halfExtent,
+        out Vector256<float> outLo, out Vector256<float> outHi)
+    {
+        if (octaveCount <= 0) { outLo = Vector256<float>.Zero; outHi = Vector256<float>.Zero; return; }
+        FractalType2 fractalType = templates[0].FractalType;
+        float hardAmp = FastKernels2.HardMaxAmplitude3D(NoiseType2.Simplex);
+        float hardLip = FastKernels2.HardLipschitz3D(NoiseType2.Simplex);
+        const float halfHessian = 44.0f;
+
+        float constLo = 0f, constHi = 0f;
+        bool anyVec = false;
+        Vector256<float> totLo = Vector256<float>.Zero;
+        Vector256<float> totHi = Vector256<float>.Zero;
+
+        for (int o = 0; o < octaveCount; o++)
+        {
+            ref readonly var t = ref templates[o];
+            ref readonly var orig = ref origins[o];
+
+            float dp0 = (MathF.Abs(t.Pre00) + MathF.Abs(t.Pre01) + MathF.Abs(t.Pre02)) * halfExtent;
+            float dp1 = (MathF.Abs(t.Pre10) + MathF.Abs(t.Pre11) + MathF.Abs(t.Pre12)) * halfExtent;
+            float dp2 = (MathF.Abs(t.Pre20) + MathF.Abs(t.Pre21) + MathF.Abs(t.Pre22)) * halfExtent;
+            float rLat2 = dp0 * dp0 + dp1 * dp1 + dp2 * dp2;
+            float lipSwing = hardLip * MathF.Sqrt(rLat2);
+            float quadRem = halfHessian * rLat2;
+
+            if (lipSwing >= hardAmp && quadRem >= 0.45f * hardAmp)
+            {
+                var shaped = Procedural.CompiledGraph2.ShapeUnshapedInterval(
+                    new FloatInterval(-hardAmp, hardAmp), fractalType, t.ZeroMeanSub, t.Amplitude);
+                constLo += shaped.Min;
+                constHi += shaped.Max;
+                continue;
+            }
+
+            anyVec = true;
+            Vector256<float> ux = Fma.MultiplyAdd(cx, Vector256.Create(t.M00),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M01),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M02), Vector256.Create(orig.FracX))));
+            Vector256<float> uy = Fma.MultiplyAdd(cx, Vector256.Create(t.M10),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M11),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M12), Vector256.Create(orig.FracY))));
+            Vector256<float> uz = Fma.MultiplyAdd(cx, Vector256.Create(t.M20),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M21),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M22), Vector256.Create(orig.FracZ))));
+
+            Vector256<int> vSeed = Vector256.Create(t.Seed);
+            Vector256<int> vBpx = Vector256.Create(orig.BasePx);
+            Vector256<int> vBpy = Vector256.Create(orig.BasePy);
+            Vector256<int> vBpz = Vector256.Create(orig.BasePz);
+
+            Vector256<float> cVal, swing;
+            if (quadRem < 0.45f * hardAmp)
+            {
+                SampleSimplex3WithDeriv(vSeed, vBpx, vBpy, vBpz, ux, uy, uz, out cVal, out var dlx, out var dly, out var dlz);
+                Vector256<float> wx = Fma.MultiplyAdd(dlx, Vector256.Create(t.M00),
+                    Fma.MultiplyAdd(dly, Vector256.Create(t.M10), Avx.Multiply(dlz, Vector256.Create(t.M20))));
+                Vector256<float> wy = Fma.MultiplyAdd(dlx, Vector256.Create(t.M01),
+                    Fma.MultiplyAdd(dly, Vector256.Create(t.M11), Avx.Multiply(dlz, Vector256.Create(t.M21))));
+                Vector256<float> wz = Fma.MultiplyAdd(dlx, Vector256.Create(t.M02),
+                    Fma.MultiplyAdd(dly, Vector256.Create(t.M12), Avx.Multiply(dlz, Vector256.Create(t.M22))));
+                Vector256<float> vSign = Vector256.Create(-0.0f);
+                Vector256<float> gradL1 = Avx.Add(Avx.Add(Avx.AndNot(vSign, wx), Avx.AndNot(vSign, wy)), Avx.AndNot(vSign, wz));
+                swing = Avx.Min(Vector256.Create(lipSwing), Fma.MultiplyAdd(gradL1, Vector256.Create(halfExtent), Vector256.Create(quadRem)));
+            }
+            else
+            {
+                cVal = SampleSimplex3(vSeed, vBpx, vBpy, vBpz, ux, uy, uz);
+                swing = Vector256.Create(lipSwing);
+            }
+
+            Vector256<float> rawLo = Avx.Max(Vector256.Create(-hardAmp), Avx.Subtract(cVal, swing));
+            Vector256<float> rawHi = Avx.Min(Vector256.Create(hardAmp), Avx.Add(cVal, swing));
+            AccumulateShapedIntervalAvx2(rawLo, rawHi, fractalType, t.ZeroMeanSub, t.Amplitude, ref totLo, ref totHi);
+        }
+
+        FinalizeIntervalBounds8(anyVec, constLo, constHi, totLo, totHi, out outLo, out outHi);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void FinalizeIntervalBounds8(
+        bool anyVec, float constLo, float constHi,
+        Vector256<float> totLo, Vector256<float> totHi,
+        out Vector256<float> outLo, out Vector256<float> outHi)
+    {
+        if (!anyVec)
+        {
+            float pad = 2e-4f + MathF.Max(MathF.Abs(constLo), MathF.Abs(constHi)) * 1e-4f;
+            outLo = Vector256.Create(constLo - pad);
+            outHi = Vector256.Create(constHi + pad);
+            return;
+        }
+        if (constLo != 0f || constHi != 0f)
+        {
+            totLo = Avx.Add(totLo, Vector256.Create(constLo));
+            totHi = Avx.Add(totHi, Vector256.Create(constHi));
+        }
+        Vector256<float> vSign = Vector256.Create(-0.0f);
+        Vector256<float> maxAbs = Avx.Max(Avx.AndNot(vSign, totLo), Avx.AndNot(vSign, totHi));
+        Vector256<float> vPad = Fma.MultiplyAdd(maxAbs, Vector256.Create(1e-4f), Vector256.Create(2e-4f));
+        outLo = Avx.Subtract(totLo, vPad);
+        outHi = Avx.Add(totHi, vPad);
+    }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void EvalIntervalNoise3DAffine8(
+        Procedural.GraphOctaveTemplate* templates,
+        Procedural.OctaveOrigin* origins,
+        int octaveCount,
+        Vector256<float> cx, Vector256<float> cy, Vector256<float> cz,
+        float halfExtent,
+        out Vector256<float> outLo, out Vector256<float> outHi)
+    {
+        if (octaveCount <= 0)
+        {
+            outLo = Vector256<float>.Zero;
+            outHi = Vector256<float>.Zero;
+            return;
+        }
+
+        NoiseType2 noiseType = templates[0].NoiseType;
+        FractalType2 fractalType = templates[0].FractalType;
+        float hardAmp = FastKernels2.HardMaxAmplitude3D(noiseType);
+        float hardLip = FastKernels2.HardLipschitz3D(noiseType);
+        float halfHessian = noiseType == NoiseType2.Value ? 12.0f : 0f;
+        bool canUseTaylor = noiseType == NoiseType2.Value;
+
+        float constLo = 0f, constHi = 0f;
+        bool anyVec = false;
+        Vector256<float> totLo = Vector256<float>.Zero;
+        Vector256<float> totHi = Vector256<float>.Zero;
+        Vector256<float> vHardAmp = Vector256.Create(hardAmp);
+        Vector256<float> vNegHardAmp = Vector256.Create(-hardAmp);
+        Vector256<float> vSign = Vector256.Create(-0.0f);
+
+        for (int o = 0; o < octaveCount; o++)
+        {
+            ref readonly var t = ref templates[o];
+            ref readonly var orig = ref origins[o];
+
+            float dp0 = (MathF.Abs(t.Pre00) + MathF.Abs(t.Pre01) + MathF.Abs(t.Pre02)) * halfExtent;
+            float dp1 = (MathF.Abs(t.Pre10) + MathF.Abs(t.Pre11) + MathF.Abs(t.Pre12)) * halfExtent;
+            float dp2 = (MathF.Abs(t.Pre20) + MathF.Abs(t.Pre21) + MathF.Abs(t.Pre22)) * halfExtent;
+            float rLat2 = dp0 * dp0 + dp1 * dp1 + dp2 * dp2;
+            float lipSwing = hardLip * MathF.Sqrt(rLat2);
+            float quadRem = halfHessian * rLat2;
+
+            if (lipSwing >= hardAmp && (!canUseTaylor || quadRem >= 0.45f * hardAmp))
+            {
+                var shaped = Procedural.CompiledGraph2.ShapeUnshapedInterval(
+                    new FloatInterval(-hardAmp, hardAmp), fractalType, t.ZeroMeanSub, t.Amplitude);
+                constLo += shaped.Min;
+                constHi += shaped.Max;
+                continue;
+            }
+
+            anyVec = true;
+            Vector256<float> ux = Fma.MultiplyAdd(cx, Vector256.Create(t.M00),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M01),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M02), Vector256.Create(orig.FracX))));
+            Vector256<float> uy = Fma.MultiplyAdd(cx, Vector256.Create(t.M10),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M11),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M12), Vector256.Create(orig.FracY))));
+            Vector256<float> uz = Fma.MultiplyAdd(cx, Vector256.Create(t.M20),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M21),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M22), Vector256.Create(orig.FracZ))));
+
+            Vector256<int> vSeed = Vector256.Create(t.Seed);
+            Vector256<int> vBpx = Vector256.Create(orig.BasePx);
+            Vector256<int> vBpy = Vector256.Create(orig.BasePy);
+            Vector256<int> vBpz = Vector256.Create(orig.BasePz);
+
+            Vector256<float> cVal, swing;
+            if (canUseTaylor && quadRem < 0.45f * hardAmp)
+            {
+                SampleValue3WithDeriv(vSeed, vBpx, vBpy, vBpz, ux, uy, uz, out cVal, out var dlx, out var dly, out var dlz);
+                Vector256<float> wx = Fma.MultiplyAdd(dlx, Vector256.Create(t.M00),
+                    Fma.MultiplyAdd(dly, Vector256.Create(t.M10), Avx.Multiply(dlz, Vector256.Create(t.M20))));
+                Vector256<float> wy = Fma.MultiplyAdd(dlx, Vector256.Create(t.M01),
+                    Fma.MultiplyAdd(dly, Vector256.Create(t.M11), Avx.Multiply(dlz, Vector256.Create(t.M21))));
+                Vector256<float> wz = Fma.MultiplyAdd(dlx, Vector256.Create(t.M02),
+                    Fma.MultiplyAdd(dly, Vector256.Create(t.M12), Avx.Multiply(dlz, Vector256.Create(t.M22))));
+                Vector256<float> gradL1 = Avx.Add(Avx.Add(Avx.AndNot(vSign, wx), Avx.AndNot(vSign, wy)), Avx.AndNot(vSign, wz));
+                swing = Avx.Min(Vector256.Create(lipSwing), Fma.MultiplyAdd(gradL1, Vector256.Create(halfExtent), Vector256.Create(quadRem)));
+            }
+            else
+            {
+                cVal = noiseType == NoiseType2.Value
+                    ? SampleValue3(vSeed, vBpx, vBpy, vBpz, ux, uy, uz)
+                    : SampleCellular3(vSeed, vBpx, vBpy, vBpz, ux, uy, uz);
+                swing = Vector256.Create(lipSwing);
+            }
+
+            Vector256<float> rawLo = Avx.Max(vNegHardAmp, Avx.Subtract(cVal, swing));
+            Vector256<float> rawHi = Avx.Min(vHardAmp, Avx.Add(cVal, swing));
+            AccumulateShapedIntervalAvx2(rawLo, rawHi, fractalType, t.ZeroMeanSub, t.Amplitude, ref totLo, ref totHi);
+        }
+
+        FinalizeIntervalBounds8(anyVec, constLo, constHi, totLo, totHi, out outLo, out outHi);
+    }
+
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void EvalIntervalNoise2DAffine8(
+        Procedural.GraphOctaveTemplate* templates,
+        Procedural.OctaveOrigin* origins,
+        int octaveCount,
+        Vector256<float> cx, Vector256<float> cy, Vector256<float> cz,
+        float halfExtent,
+        out Vector256<float> outLo, out Vector256<float> outHi)
+    {
+        if (octaveCount <= 0)
+        {
+            outLo = Vector256<float>.Zero;
+            outHi = Vector256<float>.Zero;
+            return;
+        }
+
+        NoiseType2 noiseType = templates[0].NoiseType;
+        FractalType2 fractalType = templates[0].FractalType;
+        float hardAmp = FastKernels2.HardMaxAmplitude2D(noiseType);
+        float hardLip = FastKernels2.HardLipschitz2D(noiseType);
+
+        float constLo = 0f, constHi = 0f;
+        bool anyVec = false;
+        Vector256<float> totLo = Vector256<float>.Zero;
+        Vector256<float> totHi = Vector256<float>.Zero;
+        Vector256<float> vHardAmp = Vector256.Create(hardAmp);
+        Vector256<float> vNegHardAmp = Vector256.Create(-hardAmp);
+        Vector256<float> vSign = Vector256.Create(-0.0f);
+
+        for (int o = 0; o < octaveCount; o++)
+        {
+            ref readonly var t = ref templates[o];
+            ref readonly var orig = ref origins[o];
+
+            float dp0 = (MathF.Abs(t.Pre00) + MathF.Abs(t.Pre01) + MathF.Abs(t.Pre02)) * halfExtent;
+            float dp1 = (MathF.Abs(t.Pre10) + MathF.Abs(t.Pre11) + MathF.Abs(t.Pre12)) * halfExtent;
+            float swing = hardLip * MathF.Sqrt(dp0 * dp0 + dp1 * dp1);
+            if (swing >= hardAmp)
+            {
+                var shaped = Procedural.CompiledGraph2.ShapeUnshapedInterval(
+                    new FloatInterval(-hardAmp, hardAmp), fractalType, t.ZeroMeanSub, t.Amplitude);
+                constLo += shaped.Min;
+                constHi += shaped.Max;
+                continue;
+            }
+
+            anyVec = true;
+            Vector256<float> ux = Fma.MultiplyAdd(cx, Vector256.Create(t.M00),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M01),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M02), Vector256.Create(orig.FracX))));
+            Vector256<float> uy = Fma.MultiplyAdd(cx, Vector256.Create(t.M10),
+                Fma.MultiplyAdd(cy, Vector256.Create(t.M11),
+                    Fma.MultiplyAdd(cz, Vector256.Create(t.M12), Vector256.Create(orig.FracY))));
+
+            Vector256<int> vSeed = Vector256.Create(t.Seed);
+            Vector256<int> vBpx = Vector256.Create(orig.BasePx);
+            Vector256<int> vBpy = Vector256.Create(orig.BasePy);
+            Vector256<float> cVal = noiseType switch
+            {
+                NoiseType2.Gradient => SampleGradient2(vSeed, vBpx, vBpy, ux, uy, t.UseHermite),
+                NoiseType2.Simplex => SampleSimplex2(vSeed, vBpx, vBpy, ux, uy),
+                NoiseType2.Value => SampleValue2(vSeed, vBpx, vBpy, ux, uy),
+                NoiseType2.Cellular => SampleCellular2(vSeed, vBpx, vBpy, ux, uy),
+                _ => Vector256<float>.Zero
+            };
+            Vector256<float> vSwing = Vector256.Create(swing);
+            Vector256<float> rawLo = Avx.Max(vNegHardAmp, Avx.Subtract(cVal, vSwing));
+            Vector256<float> rawHi = Avx.Min(vHardAmp, Avx.Add(cVal, vSwing));
+            AccumulateShapedIntervalAvx2(rawLo, rawHi, fractalType, t.ZeroMeanSub, t.Amplitude, ref totLo, ref totHi);
+        }
+
+        if (!anyVec)
+        {
+            float pad = 2e-4f + MathF.Max(MathF.Abs(constLo), MathF.Abs(constHi)) * 1e-4f;
+            outLo = Vector256.Create(constLo - pad);
+            outHi = Vector256.Create(constHi + pad);
+            return;
+        }
+
+        if (constLo != 0f || constHi != 0f)
+        {
+            totLo = Avx.Add(totLo, Vector256.Create(constLo));
+            totHi = Avx.Add(totHi, Vector256.Create(constHi));
+        }
+        Vector256<float> maxAbs = Avx.Max(Avx.AndNot(vSign, totLo), Avx.AndNot(vSign, totHi));
+        Vector256<float> vPad = Fma.MultiplyAdd(maxAbs, Vector256.Create(1e-4f), Vector256.Create(2e-4f));
+        outLo = Avx.Subtract(totLo, vPad);
+        outHi = Avx.Add(totHi, vPad);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void IntervalMultiplyAvx2(
+        Vector256<float> aLo, Vector256<float> aHi,
+        Vector256<float> bLo, Vector256<float> bHi,
+        out Vector256<float> rLo, out Vector256<float> rHi)
+    {
+        Vector256<float> p0 = Avx.Multiply(aLo, bLo);
+        Vector256<float> p1 = Avx.Multiply(aLo, bHi);
+        Vector256<float> p2 = Avx.Multiply(aHi, bLo);
+        Vector256<float> p3 = Avx.Multiply(aHi, bHi);
+        rLo = Avx.Min(Avx.Min(p0, p1), Avx.Min(p2, p3));
+        rHi = Avx.Max(Avx.Max(p0, p1), Avx.Max(p2, p3));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void IntervalDivideAvx2(
+        Vector256<float> aLo, Vector256<float> aHi,
+        Vector256<float> bLo, Vector256<float> bHi,
+        out Vector256<float> rLo, out Vector256<float> rHi)
+    {
+        Vector256<float> zero = Vector256<float>.Zero;
+        Vector256<float> one = Vector256.Create(1f);
+        Vector256<float> hasZero = Avx.And(Avx.CompareLessThanOrEqual(bLo, zero), Avx.CompareGreaterThanOrEqual(bHi, zero));
+        Vector256<float> invLo = Avx.Divide(one, bHi);
+        Vector256<float> invHi = Avx.Divide(one, bLo);
+        IntervalMultiplyAvx2(aLo, aHi, invLo, invHi, out var qLo, out var qHi);
+        rLo = Avx.BlendVariable(qLo, Vector256.Create(-1e12f), hasZero);
+        rHi = Avx.BlendVariable(qHi, Vector256.Create(1e12f), hasZero);
     }
 }

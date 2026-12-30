@@ -685,6 +685,69 @@ public static class Voxtree64Compiler
         return leafMask;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe void ClassifyIntervals64Avx2(
+        float* lo64, float* hi64,
+        out ulong subdivideMask, out ulong leafMask, Span<ushort> compactedLeafValues)
+    {
+        if (compactedLeafValues.Length < 64)
+            ThrowLeafDestinationTooSmall();
+
+        Vector256<float> vZero = Vector256<float>.Zero;
+        Vector256<float> vHalf = Vector256.Create(0.5f);
+        Vector256<float> vMaxMat = Vector256.Create(65535f);
+        Vector256<int> vZeroI = Vector256<int>.Zero;
+
+        ref ulong permTable = ref MemoryMarshal.GetArrayDataReference(s_compressPerm8);
+        ref ushort dstRef = ref MemoryMarshal.GetReference(compactedLeafValues);
+        ulong subMask = 0UL;
+        ulong lMask = 0UL;
+        nuint leafOut = 0;
+
+        for (int v = 0; v < 8; v++)
+        {
+            Vector256<float> lo = Avx.LoadVector256(lo64 + (v << 3));
+            Vector256<float> hi = Avx.LoadVector256(hi64 + (v << 3));
+
+            Vector256<float> clampedLo = Avx.Min(Avx.Max(lo, vZero), vMaxMat);
+            Vector256<float> clampedHi = Avx.Min(Avx.Max(hi, vZero), vMaxMat);
+            Vector256<int> minMats = Avx.ConvertToVector256Int32WithTruncation(Avx.Add(clampedLo, vHalf));
+            Vector256<int> maxMats = Avx.ConvertToVector256Int32WithTruncation(Avx.Add(clampedHi, vHalf));
+
+            Vector256<float> sameMat = Avx2.CompareEqual(minMats, maxMats).AsSingle();
+            Vector256<float> narrow = Avx.CompareLessThan(Avx.Subtract(hi, lo), vHalf);
+            uint prunedBits = (uint)Avx.MoveMask(Avx.And(sameMat, narrow)) & 0xFFu;
+            uint subBits = (~prunedBits) & 0xFFu;
+            if (subBits != 0u)
+                subMask |= (ulong)subBits << (v << 3);
+
+            uint nzBits = (uint)~Avx.MoveMask(Avx2.CompareEqual(minMats, vZeroI).AsSingle()) & 0xFFu;
+            uint leafBits = prunedBits & nzBits;
+            if (leafBits != 0u)
+            {
+                lMask |= (ulong)leafBits << (v << 3);
+                Vector256<int> packedInts;
+                if (leafBits == 0xFFu)
+                {
+                    packedInts = minMats;
+                }
+                else
+                {
+                    ulong perm = Unsafe.Add(ref permTable, (nuint)leafBits);
+                    Vector256<int> permIdx = Avx2.ConvertToVector256Int32(Vector128.CreateScalarUnsafe(perm).AsByte());
+                    packedInts = Avx2.PermuteVar8x32(minMats, permIdx);
+                }
+
+                Vector128<ushort> packedU16 = Sse41.PackUnsignedSaturate(packedInts.GetLower(), packedInts.GetUpper());
+                packedU16.StoreUnsafe(ref dstRef, leafOut);
+                leafOut += (nuint)(uint)BitOperations.PopCount(leafBits);
+            }
+        }
+
+        subdivideMask = subMask;
+        leafMask = lMask;
+    }
+
     private static unsafe void EvaluateColumnGridSimd(
         CompiledGraph2 colGraph,
         CompiledGraph2.ChunkGraphContext colCtx,
@@ -1124,6 +1187,59 @@ public static class Voxtree64Compiler
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public unsafe bool TryFillColumnIntervals16Avx2(
+            int parentX, int parentZ, int childShift, float* colMinDstBase, float* colMaxDstBase)
+        {
+            int mip = childShift - _baseShift;
+            if (mip < 1 || _mipSlab is null)
+                return false;
+            int side = _mipSides[mip];
+            int gx0 = parentX >> childShift;
+            int gz0 = parentZ >> childShift;
+            if ((uint)(gx0 + 3) >= (uint)side || (uint)(gz0 + 3) >= (uint)side)
+                return false;
+
+            int cells = side * side;
+            int mipOff = _mipOffsets[mip];
+            nuint row0 = (nuint)(uint)(gz0 * side + gx0);
+            nuint row1 = row0 + (nuint)(uint)side;
+            nuint row2 = row1 + (nuint)(uint)side;
+            nuint row3 = row2 + (nuint)(uint)side;
+            ref float sRef = ref MemoryMarshal.GetArrayDataReference(_mipSlab);
+            int k = _k;
+
+            for (nuint c = 0; c < (nuint)(uint)k; c++)
+            {
+                nuint minPlane = (nuint)(uint)(mipOff + ((int)c << 1) * cells);
+                nuint maxPlane = minPlane + (nuint)(uint)cells;
+
+                Transpose4x4Store(ref sRef, minPlane, row0, row1, row2, row3, colMinDstBase + (c << 4));
+                Transpose4x4Store(ref sRef, maxPlane, row0, row1, row2, row3, colMaxDstBase + (c << 4));
+            }
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void Transpose4x4Store(
+            ref float srcRef, nuint planeOff, nuint row0, nuint row1, nuint row2, nuint row3, float* dst16)
+        {
+            Vector128<float> r0 = Vector128.LoadUnsafe(ref srcRef, planeOff + row0);
+            Vector128<float> r1 = Vector128.LoadUnsafe(ref srcRef, planeOff + row1);
+            Vector128<float> r2 = Vector128.LoadUnsafe(ref srcRef, planeOff + row2);
+            Vector128<float> r3 = Vector128.LoadUnsafe(ref srcRef, planeOff + row3);
+
+            Vector128<float> t0 = Sse.UnpackLow(r0, r1);
+            Vector128<float> t1 = Sse.UnpackHigh(r0, r1);
+            Vector128<float> t2 = Sse.UnpackLow(r2, r3);
+            Vector128<float> t3 = Sse.UnpackHigh(r2, r3);
+
+            Sse.Store(dst16 + 0, Sse.Shuffle(t0, t2, 0x44));
+            Sse.Store(dst16 + 4, Sse.Shuffle(t0, t2, 0xEE));
+            Sse.Store(dst16 + 8, Sse.Shuffle(t1, t3, 0x44));
+            Sse.Store(dst16 + 12, Sse.Shuffle(t1, t3, 0xEE));
+        }
+
         public void Dispose()
         {
             if (_mipSlab is not null)
@@ -1236,6 +1352,12 @@ public static class Voxtree64Compiler
                 return;
             }
 
+            if (Avx2Kernels2.IsSupported && Sse41.IsSupported && activeSlotsMask == ulong.MaxValue && s.Ctx.HasCompiledIntervalBrick64Kernel)
+            {
+                ClassifyVolumeIntervalsAvx2(s, parentX, parentY, parentZ, blockVoxels, out subdivideMask, out leafMask, compactedLeafValues);
+                return;
+            }
+
             int n = s.Graph.Nodes.Count;
             int outNode = s.Graph.Outputs[0];
             float step = s.Step;
@@ -1282,6 +1404,23 @@ public static class Voxtree64Compiler
                     subdivideMask |= 1UL << b;
                 }
             }
+        }
+
+        [SkipLocalsInit]
+        private static unsafe void ClassifyVolumeIntervalsAvx2(
+            VolumeSamplerState s,
+            int parentX, int parentY, int parentZ, int blockVoxels,
+            out ulong subdivideMask, out ulong leafMask, Span<ushort> compactedLeafValues)
+        {
+            float step = s.Step;
+            float extent = MathF.Max(0f, (blockVoxels - 1) * step);
+            float* outLo = stackalloc float[64];
+            float* outHi = stackalloc float[64];
+            s.Ctx.EvaluateCompiledIntervalBrick64Avx2(
+                parentX * step, parentY * step, parentZ * step,
+                blockVoxels * step, extent,
+                null, null, outLo, outHi);
+            ClassifyIntervals64Avx2(outLo, outHi, out subdivideMask, out leafMask, compactedLeafValues);
         }
 
         [SkipLocalsInit]
@@ -1540,6 +1679,12 @@ public static class Voxtree64Compiler
                 return;
             }
 
+            if (Avx2Kernels2.IsSupported && Sse41.IsSupported && activeSlotsMask == ulong.MaxValue && s.K <= 8 && s.VoxCtx.HasCompiledIntervalBrick64Kernel)
+            {
+                if (TryClassifyStagedIntervalsAvx2(s, parentX, parentY, parentZ, childShift, blockVoxels, out subdivideMask, out leafMask, compactedLeafValues))
+                    return;
+            }
+
             int n = s.VoxelGraph.Nodes.Count;
             int outNode = s.VoxelGraph.Outputs[0];
             int k = s.K;
@@ -1588,6 +1733,42 @@ public static class Voxtree64Compiler
                     subdivideMask |= 1UL << b;
                 }
             }
+        }
+
+        [SkipLocalsInit]
+        private static unsafe bool TryClassifyStagedIntervalsAvx2(
+            StagedTerrainSamplerState s,
+            int parentX, int parentY, int parentZ, int childShift, int blockVoxels,
+            out ulong subdivideMask, out ulong leafMask, Span<ushort> compactedLeafValues)
+        {
+            int k = s.K;
+            float* colMinBuf = stackalloc float[8 * 16];
+            float* colMaxBuf = stackalloc float[8 * 16];
+            if (!s.Pyramid.TryFillColumnIntervals16Avx2(parentX, parentZ, childShift, colMinBuf, colMaxBuf))
+            {
+                subdivideMask = 0;
+                leafMask = 0;
+                return false;
+            }
+
+            float** minPtrs = stackalloc float*[8];
+            float** maxPtrs = stackalloc float*[8];
+            for (nuint c = 0; c < (nuint)(uint)k; c++)
+            {
+                minPtrs[c] = colMinBuf + (c << 4);
+                maxPtrs[c] = colMaxBuf + (c << 4);
+            }
+
+            float step = s.Step;
+            float extent = MathF.Max(0f, (blockVoxels - 1) * step);
+            float* outLo = stackalloc float[64];
+            float* outHi = stackalloc float[64];
+            s.VoxCtx.EvaluateCompiledIntervalBrick64Avx2(
+                parentX * step, parentY * step, parentZ * step,
+                blockVoxels * step, extent,
+                minPtrs, maxPtrs, outLo, outHi);
+            ClassifyIntervals64Avx2(outLo, outHi, out subdivideMask, out leafMask, compactedLeafValues);
+            return true;
         }
 
         [SkipLocalsInit]

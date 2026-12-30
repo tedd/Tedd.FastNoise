@@ -64,6 +64,22 @@ internal static unsafe class GraphKernelCompiler2
         float** extraCol16Ptrs,
         float* out64);
 
+    public delegate void Avx2IntervalBrick64Kernel(
+        GraphOctaveTemplate* templates,
+        OctaveOrigin* origins,
+        float originXf,
+        float originYf,
+        float originZf,
+        float bx0,
+        float by0,
+        float bz0,
+        float childStep,
+        float extent,
+        float** extraColMin16Ptrs,
+        float** extraColMax16Ptrs,
+        float* outLo64,
+        float* outHi64);
+
     [StructLayout(LayoutKind.Explicit, Size = 256)]
     private struct Brick64Buf
     {
@@ -120,6 +136,24 @@ internal static unsafe class GraphKernelCompiler2
     private static readonly MethodInfo EvalSimplex3NodeBrick64Helper = typeof(Avx2Kernels2).GetMethod(
         nameof(Avx2Kernels2.EvalSimplex3NodeBrick64),
         [typeof(GraphOctaveTemplate*), typeof(OctaveOrigin*), typeof(int), typeof(float), typeof(float), typeof(float), typeof(float), typeof(float*)])!;
+    private static readonly MethodInfo EvalIntervalGrad3Affine8Helper = typeof(Avx2Kernels2).GetMethod(
+        nameof(Avx2Kernels2.EvalIntervalGrad3Affine8),
+        [typeof(GraphOctaveTemplate*), typeof(OctaveOrigin*), typeof(int), VecF, VecF, VecF, typeof(float), VecF.MakeByRefType(), VecF.MakeByRefType()])!;
+    private static readonly MethodInfo EvalIntervalSimplex3Affine8Helper = typeof(Avx2Kernels2).GetMethod(
+        nameof(Avx2Kernels2.EvalIntervalSimplex3Affine8),
+        [typeof(GraphOctaveTemplate*), typeof(OctaveOrigin*), typeof(int), VecF, VecF, VecF, typeof(float), VecF.MakeByRefType(), VecF.MakeByRefType()])!;
+    private static readonly MethodInfo EvalIntervalNoise3DAffine8Helper = typeof(Avx2Kernels2).GetMethod(
+        nameof(Avx2Kernels2.EvalIntervalNoise3DAffine8),
+        [typeof(GraphOctaveTemplate*), typeof(OctaveOrigin*), typeof(int), VecF, VecF, VecF, typeof(float), VecF.MakeByRefType(), VecF.MakeByRefType()])!;
+    private static readonly MethodInfo EvalIntervalNoise2DAffine8Helper = typeof(Avx2Kernels2).GetMethod(
+        nameof(Avx2Kernels2.EvalIntervalNoise2DAffine8),
+        [typeof(GraphOctaveTemplate*), typeof(OctaveOrigin*), typeof(int), VecF, VecF, VecF, typeof(float), VecF.MakeByRefType(), VecF.MakeByRefType()])!;
+    private static readonly MethodInfo IntervalMultiplyHelper = typeof(Avx2Kernels2).GetMethod(
+        nameof(Avx2Kernels2.IntervalMultiplyAvx2),
+        [VecF, VecF, VecF, VecF, VecF.MakeByRefType(), VecF.MakeByRefType()])!;
+    private static readonly MethodInfo IntervalDivideHelper = typeof(Avx2Kernels2).GetMethod(
+        nameof(Avx2Kernels2.IntervalDivideAvx2),
+        [VecF, VecF, VecF, VecF, VecF.MakeByRefType(), VecF.MakeByRefType()])!;
     private static readonly int TemplateSize = sizeof(GraphOctaveTemplate);
 
     private static readonly MethodInfo LoadInterleavedHelper = typeof(GraphKernelCompiler2).GetMethod(nameof(LoadInterleaved8), BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -152,15 +186,29 @@ internal static unsafe class GraphKernelCompiler2
         return true;
     }
 
+    private static bool CanCompileIntervalBrick64(CompiledGraph2 graph)
+    {
+        if (graph.OutputCount != 1 || graph.InputCount > 11)
+            return false;
+        var flat = graph.FlatInstructions;
+        for (int i = 0; i < flat.Length; i++)
+        {
+            if (flat[i].Op is GraphOp2.Noise2D or GraphOp2.Noise3D && !flat[i].IsAffineFolded)
+                return false;
+        }
+        return true;
+    }
+
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Guarded by RuntimeFeature.IsDynamicCodeSupported in CanCompile; NativeAOT uses AOT-safe SIMD fallback.")]
-    public static (Avx2GridRowKernel GridRow, Avx2PointsKernel Points, Avx2PlanarPointsKernel? PlanarPoints, Avx2Brick64Kernel? Brick64) CompileAll(CompiledGraph2 graph)
+    public static (Avx2GridRowKernel GridRow, Avx2PointsKernel Points, Avx2PlanarPointsKernel? PlanarPoints, Avx2Brick64Kernel? Brick64, Avx2IntervalBrick64Kernel? IntervalBrick64) CompileAll(CompiledGraph2 graph)
     {
         bool singleOut = graph.OutputCount == 1;
         return (
             CompileGridRow(graph),
             CompilePoints(graph),
             singleOut ? CompilePlanarPoints(graph) : null,
-            (singleOut && graph.InputCount <= 11) ? CompileBrick64(graph) : null);
+            (singleOut && graph.InputCount <= 11) ? CompileBrick64(graph) : null,
+            CanCompileIntervalBrick64(graph) ? CompileIntervalBrick64(graph) : null);
     }
 
     private static LocalBuilder?[] AllocateNodeLocals(
@@ -1300,6 +1348,988 @@ internal static unsafe class GraphKernelCompiler2
         il.Emit(OpCodes.Ret);
 
         return dm.CreateDelegate<Avx2Brick64Kernel>();
+    }
+
+    private static (LocalBuilder?[] Lo, LocalBuilder?[] Hi) AllocateIntervalNodeLocals(
+        ILGenerator il,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat,
+        System.Collections.Generic.IReadOnlyList<int> outputs)
+    {
+        int nLen = flat.Length;
+        var lastUse = new int[nLen];
+        Array.Fill(lastUse, -1);
+
+        for (int j = 0; j < nLen; j++)
+        {
+            ref readonly var n = ref flat[j];
+            if (n.Op == GraphOp2.Constant) continue;
+            if (n.Op is GraphOp2.Noise2D or GraphOp2.Noise3D && n.IsAffineFolded) continue;
+            if (n.A >= 0) lastUse[n.A] = j;
+            if (n.B >= 0) lastUse[n.B] = j;
+            if (n.C >= 0) lastUse[n.C] = j;
+        }
+        for (int o = 0; o < outputs.Count; o++)
+            lastUse[outputs[o]] = nLen;
+
+        var loLocs = new LocalBuilder?[nLen];
+        var hiLocs = new LocalBuilder?[nLen];
+        var freeSlots = new System.Collections.Generic.Stack<(LocalBuilder Lo, LocalBuilder Hi)>(16);
+
+        for (int i = 0; i < nLen; i++)
+        {
+            ref readonly var n = ref flat[i];
+            if (n.Op == GraphOp2.Constant)
+                continue;
+
+            var (loLoc, hiLoc) = freeSlots.Count > 0 ? freeSlots.Pop() : (il.DeclareLocal(VecF), il.DeclareLocal(VecF));
+            loLocs[i] = loLoc;
+            hiLocs[i] = hiLoc;
+
+            if (!(n.Op is GraphOp2.Noise2D or GraphOp2.Noise3D && n.IsAffineFolded))
+            {
+                int a = n.A, b = n.B, c = n.C;
+                if (a >= 0 && lastUse[a] == i && flat[a].Op != GraphOp2.Constant)
+                    freeSlots.Push((loLocs[a]!, hiLocs[a]!));
+                if (b >= 0 && b != a && lastUse[b] == i && flat[b].Op != GraphOp2.Constant)
+                    freeSlots.Push((loLocs[b]!, hiLocs[b]!));
+                if (c >= 0 && c != a && c != b && lastUse[c] == i && flat[c].Op != GraphOp2.Constant)
+                    freeSlots.Push((loLocs[c]!, hiLocs[c]!));
+            }
+
+            if (lastUse[i] < 0)
+                freeSlots.Push((loLocs[i]!, hiLocs[i]!));
+        }
+
+        return (loLocs, hiLocs);
+    }
+
+    private static void EmitLoadIntervalSide(
+        ILGenerator il,
+        int nodeId,
+        bool isHi,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat,
+        LocalBuilder?[] loLocs,
+        LocalBuilder?[] hiLocs,
+        LocalBuilder vZero,
+        LocalBuilder vOne)
+    {
+        ref readonly var n = ref flat[nodeId];
+        if (n.Op == GraphOp2.Constant)
+        {
+            if (n.Constant == 0f) il.Emit(OpCodes.Ldloc, vZero);
+            else if (n.Constant == 1f) il.Emit(OpCodes.Ldloc, vOne);
+            else
+            {
+                il.Emit(OpCodes.Ldc_R4, n.Constant);
+                il.Emit(OpCodes.Call, VecCreateF);
+            }
+        }
+        else
+        {
+            il.Emit(OpCodes.Ldloc, isHi ? hiLocs[nodeId]! : loLocs[nodeId]!);
+        }
+    }
+
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Guarded by RuntimeFeature.IsDynamicCodeSupported in CanCompile.")]
+    private static Avx2IntervalBrick64Kernel CompileIntervalBrick64(CompiledGraph2 graph)
+    {
+        var dm = new DynamicMethod(
+            $"Fn2Interval64_{graph.Nodes.Count}_{graph.OutputCount}",
+            typeof(void),
+            [
+                typeof(GraphOctaveTemplate*), // arg 0: templates
+                typeof(OctaveOrigin*),        // arg 1: origins
+                typeof(float),                // arg 2: originXf
+                typeof(float),                // arg 3: originYf
+                typeof(float),                // arg 4: originZf
+                typeof(float),                // arg 5: bx0
+                typeof(float),                // arg 6: by0
+                typeof(float),                // arg 7: bz0
+                typeof(float),                // arg 8: childStep
+                typeof(float),                // arg 9: extent
+                typeof(float**),              // arg 10: extraColMin16Ptrs
+                typeof(float**),              // arg 11: extraColMax16Ptrs
+                typeof(float*),               // arg 12: outLo64
+                typeof(float*)                // arg 13: outHi64
+            ],
+            typeof(GraphKernelCompiler2).Module,
+            skipVisibility: true);
+        dm.InitLocals = false;
+
+        ILGenerator il = dm.GetILGenerator();
+        var flat = graph.FlatInstructions;
+        var outputs = graph.Outputs;
+        int nLen = flat.Length;
+
+        LocalBuilder vZero = il.DeclareLocal(VecF);
+        LocalBuilder vOne = il.DeclareLocal(VecF);
+        LocalBuilder vSignMask = il.DeclareLocal(VecF);
+        LocalBuilder vTmp0 = il.DeclareLocal(VecF);
+        LocalBuilder vTmp1 = il.DeclareLocal(VecF);
+        LocalBuilder vTmp2 = il.DeclareLocal(VecF);
+        LocalBuilder vTmp3 = il.DeclareLocal(VecF);
+        LocalBuilder vXLo = il.DeclareLocal(VecF);
+        LocalBuilder vYLo = il.DeclareLocal(VecF);
+        LocalBuilder vZLo = il.DeclareLocal(VecF);
+        LocalBuilder vYBaseLo = il.DeclareLocal(VecF);
+        LocalBuilder vYBaseHi = il.DeclareLocal(VecF);
+        LocalBuilder vXStep = il.DeclareLocal(VecF);
+        LocalBuilder vExtent = il.DeclareLocal(VecF);
+        LocalBuilder vHalfExt = il.DeclareLocal(VecF);
+        LocalBuilder halfExtScalar = il.DeclareLocal(typeof(float));
+        LocalBuilder byteOff = il.DeclareLocal(typeof(nint));
+        LocalBuilder bxIdx = il.DeclareLocal(typeof(int));
+        LocalBuilder yHalfIdx = il.DeclareLocal(typeof(int));
+
+        il.Emit(OpCodes.Call, VecFZero);
+        il.Emit(OpCodes.Stloc, vZero);
+        il.Emit(OpCodes.Ldc_R4, 1f);
+        il.Emit(OpCodes.Call, VecCreateF);
+        il.Emit(OpCodes.Stloc, vOne);
+
+        bool needsSignMask = false;
+        bool needOrigX = false, needOrigY = false, needOrigZ = false;
+        bool hasAnyNoise = false;
+        var extraUsed = new bool[Math.Max(0, graph.InputCount - 3)];
+        for (int i = 0; i < nLen; i++)
+        {
+            ref readonly var n = ref flat[i];
+            if (n.Op is GraphOp2.Negate or GraphOp2.Abs)
+                needsSignMask = true;
+            else if (n.Op is GraphOp2.Noise2D or GraphOp2.Noise3D)
+                hasAnyNoise = true;
+            else if (n.Op == GraphOp2.Input)
+            {
+                if (n.InputIndex == 0) needOrigX = true;
+                else if (n.InputIndex == 1) needOrigY = true;
+                else if (n.InputIndex == 2) needOrigZ = true;
+                else if (n.InputIndex >= 3 && (n.InputIndex - 3) < extraUsed.Length)
+                    extraUsed[n.InputIndex - 3] = true;
+            }
+        }
+
+        if (needsSignMask)
+        {
+            il.Emit(OpCodes.Ldc_R4, -0.0f);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vSignMask);
+        }
+
+        // Precompute box geometry vectors:
+        il.Emit(OpCodes.Ldarg_S, (byte)7);
+        il.Emit(OpCodes.Ldarg_S, (byte)8);
+        il.Emit(OpCodes.Call, Brick64ZVecHelper);
+        il.Emit(OpCodes.Stloc, vZLo);
+
+        il.Emit(OpCodes.Ldarg_S, (byte)6);
+        il.Emit(OpCodes.Ldarg_S, (byte)8);
+        il.Emit(OpCodes.Call, Brick64YLoVecHelper);
+        il.Emit(OpCodes.Stloc, vYBaseLo);
+
+        il.Emit(OpCodes.Ldarg_S, (byte)6);
+        il.Emit(OpCodes.Ldarg_S, (byte)8);
+        il.Emit(OpCodes.Call, Brick64YHiVecHelper);
+        il.Emit(OpCodes.Stloc, vYBaseHi);
+
+        il.Emit(OpCodes.Ldarg_S, (byte)8);
+        il.Emit(OpCodes.Call, VecCreateF);
+        il.Emit(OpCodes.Stloc, vXStep);
+
+        il.Emit(OpCodes.Ldarg_S, (byte)9);
+        il.Emit(OpCodes.Call, VecCreateF);
+        il.Emit(OpCodes.Stloc, vExtent);
+
+        LocalBuilder? vCz = null;
+        if (hasAnyNoise)
+        {
+            il.Emit(OpCodes.Ldarg_S, (byte)9);
+            il.Emit(OpCodes.Ldc_R4, 0.5f);
+            il.Emit(OpCodes.Mul);
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Stloc, halfExtScalar);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vHalfExt);
+
+            vCz = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldloc, vZLo);
+            il.Emit(OpCodes.Ldloc, vHalfExt);
+            il.Emit(OpCodes.Call, AvxAdd);
+            il.Emit(OpCodes.Stloc, vCz);
+        }
+
+        LocalBuilder? vOrigX = null, vOrigY = null, vOrigZ = null;
+        if (needOrigX)
+        {
+            vOrigX = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldarg_2);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vOrigX);
+        }
+        if (needOrigY)
+        {
+            vOrigY = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldarg_3);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vOrigY);
+        }
+        if (needOrigZ)
+        {
+            vOrigZ = il.DeclareLocal(VecF);
+            il.Emit(OpCodes.Ldarg_S, (byte)4);
+            il.Emit(OpCodes.Call, VecCreateF);
+            il.Emit(OpCodes.Stloc, vOrigZ);
+        }
+
+        // Hoist extra column min/max pointers (ch >= 3 -> index ch - 3):
+        var extraMinPtrs = new LocalBuilder?[extraUsed.Length];
+        var extraMaxPtrs = new LocalBuilder?[extraUsed.Length];
+        var extraMinVecs = new LocalBuilder?[graph.InputCount];
+        var extraMaxVecs = new LocalBuilder?[graph.InputCount];
+        for (int e = 0; e < extraUsed.Length; e++)
+        {
+            if (!extraUsed[e]) continue;
+            var pMin = il.DeclareLocal(typeof(float*));
+            var pMax = il.DeclareLocal(typeof(float*));
+            extraMinPtrs[e] = pMin;
+            extraMaxPtrs[e] = pMax;
+            extraMinVecs[3 + e] = il.DeclareLocal(VecF);
+            extraMaxVecs[3 + e] = il.DeclareLocal(VecF);
+
+            il.Emit(OpCodes.Ldarg_S, (byte)10);
+            if (e != 0) { il.Emit(OpCodes.Ldc_I4, e * sizeof(nint)); il.Emit(OpCodes.Add); }
+            il.Emit(OpCodes.Ldind_I);
+            il.Emit(OpCodes.Stloc, pMin);
+
+            il.Emit(OpCodes.Ldarg_S, (byte)11);
+            if (e != 0) { il.Emit(OpCodes.Ldc_I4, e * sizeof(nint)); il.Emit(OpCodes.Add); }
+            il.Emit(OpCodes.Ldind_I);
+            il.Emit(OpCodes.Stloc, pMax);
+        }
+
+        ulong skippableMask = 0UL;
+        if (nLen <= 64)
+        {
+            for (int i = 0; i < nLen; i++)
+                skippableMask |= flat[i].SkipWhenAllZero | flat[i].SkipWhenAllNonZero;
+        }
+        bool hasSkips = skippableMask != 0UL;
+        LocalBuilder? skipMaskLoc = hasSkips ? il.DeclareLocal(typeof(ulong)) : null;
+
+        var (loLocs, hiLocs) = AllocateIntervalNodeLocals(il, flat, outputs);
+
+        // Initial vXLo = Create(bx0); byteOff = 0; bxIdx = 0;
+        il.Emit(OpCodes.Ldarg_S, (byte)5);
+        il.Emit(OpCodes.Call, VecCreateF);
+        il.Emit(OpCodes.Stloc, vXLo);
+
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Conv_I);
+        il.Emit(OpCodes.Stloc, byteOff);
+
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Stloc, bxIdx);
+
+        Label bxLoopStart = il.DefineLabel();
+        Label yHalfLoopStart = il.DefineLabel();
+        il.MarkLabel(bxLoopStart);
+
+        // Broadcast extra 4-float column min/max rows ONCE per bx slice:
+        for (int e = 0; e < extraUsed.Length; e++)
+        {
+            if (!extraUsed[e]) continue;
+            il.Emit(OpCodes.Ldloc, extraMinPtrs[e]!);
+            il.Emit(OpCodes.Ldloc, bxIdx);
+            il.Emit(OpCodes.Conv_I);
+            il.Emit(OpCodes.Ldc_I4_4);
+            il.Emit(OpCodes.Shl);
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Call, LoadBroadcast128Helper);
+            il.Emit(OpCodes.Stloc, extraMinVecs[3 + e]!);
+
+            il.Emit(OpCodes.Ldloc, extraMaxPtrs[e]!);
+            il.Emit(OpCodes.Ldloc, bxIdx);
+            il.Emit(OpCodes.Conv_I);
+            il.Emit(OpCodes.Ldc_I4_4);
+            il.Emit(OpCodes.Shl);
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Call, LoadBroadcast128Helper);
+            il.Emit(OpCodes.Stloc, extraMaxVecs[3 + e]!);
+        }
+
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Stloc, yHalfIdx);
+        il.Emit(OpCodes.Ldloc, vYBaseLo);
+        il.Emit(OpCodes.Stloc, vYLo);
+
+        il.MarkLabel(yHalfLoopStart);
+
+        if (hasSkips)
+        {
+            il.Emit(OpCodes.Ldc_I8, 0L);
+            il.Emit(OpCodes.Stloc, skipMaskLoc!);
+        }
+
+        for (int i = 0; i < nLen; i++)
+        {
+            ref readonly var inst = ref flat[i];
+            if (inst.Op == GraphOp2.Constant) continue;
+
+            Label? skipNodeLbl = null;
+            if (hasSkips && (skippableMask & (1UL << i)) != 0)
+            {
+                skipNodeLbl = il.DefineLabel();
+                il.Emit(OpCodes.Ldloc, skipMaskLoc!);
+                il.Emit(OpCodes.Ldc_I8, unchecked((long)(1UL << i)));
+                il.Emit(OpCodes.And);
+                il.Emit(OpCodes.Brtrue, skipNodeLbl.Value);
+            }
+
+            EmitIntervalNodeBody(
+                il, flat, i, loLocs, hiLocs,
+                vZero, vOne, vSignMask, vTmp0, vTmp1, vTmp2, vTmp3,
+                vXLo, vYLo, vZLo, vExtent, vHalfExt, halfExtScalar, vCz,
+                vOrigX, vOrigY, vOrigZ, extraMinVecs, extraMaxVecs, skipMaskLoc);
+
+            if (hasSkips && (inst.SkipWhenAllZero | inst.SkipWhenAllNonZero) != 0)
+                EmitUpdateIntervalSkipMask(il, loLocs[i]!, hiLocs[i]!, vZero, skipMaskLoc!, inst.SkipWhenAllZero, inst.SkipWhenAllNonZero);
+
+            if (skipNodeLbl.HasValue)
+                il.MarkLabel(skipNodeLbl.Value);
+        }
+
+        // Store 8 output (lo, hi) floats:
+        il.Emit(OpCodes.Ldarg_S, (byte)12);
+        il.Emit(OpCodes.Ldloc, byteOff);
+        il.Emit(OpCodes.Add);
+        EmitLoadIntervalSide(il, outputs[0], isHi: false, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Call, AvxStore);
+
+        il.Emit(OpCodes.Ldarg_S, (byte)13);
+        il.Emit(OpCodes.Ldloc, byteOff);
+        il.Emit(OpCodes.Add);
+        EmitLoadIntervalSide(il, outputs[0], isHi: true, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Call, AvxStore);
+
+        // byteOff += 32;
+        il.Emit(OpCodes.Ldloc, byteOff);
+        il.Emit(OpCodes.Ldc_I4, 32);
+        il.Emit(OpCodes.Add);
+        il.Emit(OpCodes.Stloc, byteOff);
+
+        // if (++yHalfIdx < 2) { vYLo = vYBaseHi; goto yHalfLoopStart; }
+        il.Emit(OpCodes.Ldloc, yHalfIdx);
+        il.Emit(OpCodes.Ldc_I4_1);
+        il.Emit(OpCodes.Add);
+        il.Emit(OpCodes.Dup);
+        il.Emit(OpCodes.Stloc, yHalfIdx);
+        il.Emit(OpCodes.Ldc_I4_2);
+        Label afterYHalf = il.DefineLabel();
+        il.Emit(OpCodes.Bge, afterYHalf);
+        il.Emit(OpCodes.Ldloc, vYBaseHi);
+        il.Emit(OpCodes.Stloc, vYLo);
+        il.Emit(OpCodes.Br, yHalfLoopStart);
+
+        il.MarkLabel(afterYHalf);
+
+        // vXLo = Avx.Add(vXLo, vXStep); if (++bxIdx < 4) goto bxLoopStart;
+        il.Emit(OpCodes.Ldloc, bxIdx);
+        il.Emit(OpCodes.Ldc_I4_1);
+        il.Emit(OpCodes.Add);
+        il.Emit(OpCodes.Dup);
+        il.Emit(OpCodes.Stloc, bxIdx);
+        il.Emit(OpCodes.Ldc_I4_4);
+        Label endIntervalBrick = il.DefineLabel();
+        il.Emit(OpCodes.Bge, endIntervalBrick);
+        il.Emit(OpCodes.Ldloc, vXLo);
+        il.Emit(OpCodes.Ldloc, vXStep);
+        il.Emit(OpCodes.Call, AvxAdd);
+        il.Emit(OpCodes.Stloc, vXLo);
+        il.Emit(OpCodes.Br, bxLoopStart);
+
+        il.MarkLabel(endIntervalBrick);
+        il.Emit(OpCodes.Ret);
+
+        return dm.CreateDelegate<Avx2IntervalBrick64Kernel>();
+    }
+
+    private static void EmitIntervalNodeBody(
+        ILGenerator il,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat,
+        int nodeId,
+        LocalBuilder?[] loLocs, LocalBuilder?[] hiLocs,
+        LocalBuilder vZero, LocalBuilder vOne, LocalBuilder vSignMask,
+        LocalBuilder vTmp0, LocalBuilder vTmp1, LocalBuilder vTmp2, LocalBuilder vTmp3,
+        LocalBuilder vXLo, LocalBuilder vYLo, LocalBuilder vZLo,
+        LocalBuilder vExtent, LocalBuilder vHalfExt, LocalBuilder halfExtScalar, LocalBuilder? vCz,
+        LocalBuilder? vOrigX, LocalBuilder? vOrigY, LocalBuilder? vOrigZ,
+        LocalBuilder?[] extraMinVecs, LocalBuilder?[] extraMaxVecs,
+        LocalBuilder? skipMaskLoc)
+    {
+        ref readonly var inst = ref flat[nodeId];
+        LocalBuilder dstLo = loLocs[nodeId]!;
+        LocalBuilder dstHi = hiLocs[nodeId]!;
+
+        switch (inst.Op)
+        {
+            case GraphOp2.Constant:
+                break;
+
+            case GraphOp2.Input:
+                if (inst.InputIndex is 0 or 1 or 2)
+                {
+                    LocalBuilder vOrig = inst.InputIndex == 0 ? vOrigX! : (inst.InputIndex == 1 ? vOrigY! : vOrigZ!);
+                    LocalBuilder vCoord = inst.InputIndex == 0 ? vXLo : (inst.InputIndex == 1 ? vYLo : vZLo);
+                    il.Emit(OpCodes.Ldloc, vOrig);
+                    il.Emit(OpCodes.Ldloc, vCoord);
+                    il.Emit(OpCodes.Call, AvxAdd);
+                    il.Emit(OpCodes.Dup);
+                    il.Emit(OpCodes.Stloc, dstLo);
+                    il.Emit(OpCodes.Ldloc, vExtent);
+                    il.Emit(OpCodes.Call, AvxAdd);
+                    il.Emit(OpCodes.Stloc, dstHi);
+                }
+                else
+                {
+                    il.Emit(OpCodes.Ldloc, extraMinVecs[inst.InputIndex]!);
+                    il.Emit(OpCodes.Stloc, dstLo);
+                    il.Emit(OpCodes.Ldloc, extraMaxVecs[inst.InputIndex]!);
+                    il.Emit(OpCodes.Stloc, dstHi);
+                }
+                break;
+
+            case GraphOp2.Add:
+                EmitLoadIntervalSide(il, inst.A, false, flat, loLocs, hiLocs, vZero, vOne);
+                EmitLoadIntervalSide(il, inst.B, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxAdd);
+                il.Emit(OpCodes.Stloc, dstLo);
+                EmitLoadIntervalSide(il, inst.A, true, flat, loLocs, hiLocs, vZero, vOne);
+                EmitLoadIntervalSide(il, inst.B, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxAdd);
+                il.Emit(OpCodes.Stloc, dstHi);
+                break;
+
+            case GraphOp2.Subtract:
+                if (inst.A == inst.B)
+                {
+                    il.Emit(OpCodes.Ldloc, vZero);
+                    il.Emit(OpCodes.Stloc, dstLo);
+                    il.Emit(OpCodes.Ldloc, vZero);
+                    il.Emit(OpCodes.Stloc, dstHi);
+                }
+                else
+                {
+                    // Store dstLo into vTmp0 first in case dstLo aliases one of the inputs!
+                    EmitLoadIntervalSide(il, inst.A, false, flat, loLocs, hiLocs, vZero, vOne);
+                    EmitLoadIntervalSide(il, inst.B, true, flat, loLocs, hiLocs, vZero, vOne);
+                    il.Emit(OpCodes.Call, AvxSub);
+                    il.Emit(OpCodes.Stloc, vTmp0);
+                    EmitLoadIntervalSide(il, inst.A, true, flat, loLocs, hiLocs, vZero, vOne);
+                    EmitLoadIntervalSide(il, inst.B, false, flat, loLocs, hiLocs, vZero, vOne);
+                    il.Emit(OpCodes.Call, AvxSub);
+                    il.Emit(OpCodes.Stloc, dstHi);
+                    il.Emit(OpCodes.Ldloc, vTmp0);
+                    il.Emit(OpCodes.Stloc, dstLo);
+                }
+                break;
+
+            case GraphOp2.Multiply:
+                EmitIntervalMultiply(il, inst.A, inst.B, flat, loLocs, hiLocs, vZero, vOne, vTmp0, vTmp1, vTmp2, dstLo, dstHi);
+                break;
+
+            case GraphOp2.MultiplyAdd:
+                EmitIntervalMultiply(il, inst.A, inst.B, flat, loLocs, hiLocs, vZero, vOne, vTmp0, vTmp1, vTmp2, vTmp0, vTmp1);
+                il.Emit(OpCodes.Ldloc, vTmp0);
+                EmitLoadIntervalSide(il, inst.C, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxAdd);
+                il.Emit(OpCodes.Stloc, vTmp2);
+                il.Emit(OpCodes.Ldloc, vTmp1);
+                EmitLoadIntervalSide(il, inst.C, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxAdd);
+                il.Emit(OpCodes.Stloc, dstHi);
+                il.Emit(OpCodes.Ldloc, vTmp2);
+                il.Emit(OpCodes.Stloc, dstLo);
+                break;
+
+            case GraphOp2.Divide:
+                EmitLoadIntervalSide(il, inst.A, false, flat, loLocs, hiLocs, vZero, vOne);
+                EmitLoadIntervalSide(il, inst.A, true, flat, loLocs, hiLocs, vZero, vOne);
+                EmitLoadIntervalSide(il, inst.B, false, flat, loLocs, hiLocs, vZero, vOne);
+                EmitLoadIntervalSide(il, inst.B, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Ldloca, dstLo);
+                il.Emit(OpCodes.Ldloca, dstHi);
+                il.Emit(OpCodes.Call, IntervalDivideHelper);
+                break;
+
+            case GraphOp2.Negate:
+                EmitLoadIntervalSide(il, inst.A, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Ldloc, vSignMask);
+                il.Emit(OpCodes.Call, AvxXor);
+                il.Emit(OpCodes.Stloc, vTmp0);
+                EmitLoadIntervalSide(il, inst.A, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Ldloc, vSignMask);
+                il.Emit(OpCodes.Call, AvxXor);
+                il.Emit(OpCodes.Stloc, dstHi);
+                il.Emit(OpCodes.Ldloc, vTmp0);
+                il.Emit(OpCodes.Stloc, dstLo);
+                break;
+
+            case GraphOp2.Abs:
+                // hasZero = (aLo <= 0) & (aHi >= 0); m1 = |aLo|, m2 = |aHi|; lo = AndNot(hasZero, Min(m1, m2)), hi = Max(m1, m2)
+                EmitLoadIntervalSide(il, inst.A, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Ldloc, vZero);
+                il.Emit(OpCodes.Call, AvxCmpLe);
+                EmitLoadIntervalSide(il, inst.A, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Ldloc, vZero);
+                il.Emit(OpCodes.Call, AvxCmpGe);
+                il.Emit(OpCodes.Call, AvxAnd);
+                il.Emit(OpCodes.Stloc, vTmp2);
+
+                il.Emit(OpCodes.Ldloc, vSignMask);
+                EmitLoadIntervalSide(il, inst.A, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxAndNot);
+                il.Emit(OpCodes.Stloc, vTmp0);
+
+                il.Emit(OpCodes.Ldloc, vSignMask);
+                EmitLoadIntervalSide(il, inst.A, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxAndNot);
+                il.Emit(OpCodes.Stloc, vTmp1);
+
+                il.Emit(OpCodes.Ldloc, vTmp2);
+                il.Emit(OpCodes.Ldloc, vTmp0);
+                il.Emit(OpCodes.Ldloc, vTmp1);
+                il.Emit(OpCodes.Call, AvxMin);
+                il.Emit(OpCodes.Call, AvxAndNot);
+                il.Emit(OpCodes.Stloc, dstLo);
+
+                il.Emit(OpCodes.Ldloc, vTmp0);
+                il.Emit(OpCodes.Ldloc, vTmp1);
+                il.Emit(OpCodes.Call, AvxMax);
+                il.Emit(OpCodes.Stloc, dstHi);
+                break;
+
+            case GraphOp2.Min:
+                EmitLoadIntervalSide(il, inst.A, false, flat, loLocs, hiLocs, vZero, vOne);
+                EmitLoadIntervalSide(il, inst.B, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxMin);
+                il.Emit(OpCodes.Stloc, dstLo);
+                EmitLoadIntervalSide(il, inst.A, true, flat, loLocs, hiLocs, vZero, vOne);
+                EmitLoadIntervalSide(il, inst.B, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxMin);
+                il.Emit(OpCodes.Stloc, dstHi);
+                break;
+
+            case GraphOp2.Max:
+                EmitLoadIntervalSide(il, inst.A, false, flat, loLocs, hiLocs, vZero, vOne);
+                EmitLoadIntervalSide(il, inst.B, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxMax);
+                il.Emit(OpCodes.Stloc, dstLo);
+                EmitLoadIntervalSide(il, inst.A, true, flat, loLocs, hiLocs, vZero, vOne);
+                EmitLoadIntervalSide(il, inst.B, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxMax);
+                il.Emit(OpCodes.Stloc, dstHi);
+                break;
+
+            case GraphOp2.Floor:
+                EmitLoadIntervalSide(il, inst.A, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxFloor);
+                il.Emit(OpCodes.Stloc, dstLo);
+                EmitLoadIntervalSide(il, inst.A, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxFloor);
+                il.Emit(OpCodes.Stloc, dstHi);
+                break;
+
+            case GraphOp2.Sqrt:
+                il.Emit(OpCodes.Ldloc, vZero);
+                EmitLoadIntervalSide(il, inst.A, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxMax);
+                il.Emit(OpCodes.Call, AvxSqrt);
+                il.Emit(OpCodes.Stloc, dstLo);
+                il.Emit(OpCodes.Ldloc, vZero);
+                EmitLoadIntervalSide(il, inst.A, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Call, AvxMax);
+                il.Emit(OpCodes.Call, AvxSqrt);
+                il.Emit(OpCodes.Stloc, dstHi);
+                break;
+
+            case GraphOp2.LessThan:
+                // defTrue = aHi < bLo; defFalse = aLo >= bHi
+                EmitIntervalCompare(il, inst.A, inst.B, aTrueHi: true, bTrueHi: false, AvxCmpLt, aFalseHi: false, bFalseHi: true, AvxCmpGe, flat, loLocs, hiLocs, vZero, vOne, vTmp0, dstLo, dstHi);
+                break;
+            case GraphOp2.LessThanOrEqual:
+                // defTrue = aHi <= bLo; defFalse = aLo > bHi
+                EmitIntervalCompare(il, inst.A, inst.B, aTrueHi: true, bTrueHi: false, AvxCmpLe, aFalseHi: false, bFalseHi: true, AvxCmpGt, flat, loLocs, hiLocs, vZero, vOne, vTmp0, dstLo, dstHi);
+                break;
+            case GraphOp2.GreaterThan:
+                // defTrue = aLo > bHi; defFalse = aHi <= bLo
+                EmitIntervalCompare(il, inst.A, inst.B, aTrueHi: false, bTrueHi: true, AvxCmpGt, aFalseHi: true, bFalseHi: false, AvxCmpLe, flat, loLocs, hiLocs, vZero, vOne, vTmp0, dstLo, dstHi);
+                break;
+            case GraphOp2.GreaterThanOrEqual:
+                // defTrue = aLo >= bHi; defFalse = aHi < bLo
+                EmitIntervalCompare(il, inst.A, inst.B, aTrueHi: false, bTrueHi: true, AvxCmpGe, aFalseHi: true, bFalseHi: false, AvxCmpLt, flat, loLocs, hiLocs, vZero, vOne, vTmp0, dstLo, dstHi);
+                break;
+
+            case GraphOp2.Not:
+                // aTrue = (aLo > 0) | (aHi < 0); aFalse = (aLo == 0) & (aHi == 0); lo = aFalse & 1, hi = AndNot(aTrue, 1)
+                EmitIntervalTruthMasks(il, inst.A, flat, loLocs, hiLocs, vZero, vOne, vTmp0, vTmp1);
+                il.Emit(OpCodes.Ldloc, vTmp1);
+                il.Emit(OpCodes.Ldloc, vOne);
+                il.Emit(OpCodes.Call, AvxAnd);
+                il.Emit(OpCodes.Stloc, dstLo);
+                il.Emit(OpCodes.Ldloc, vTmp0);
+                il.Emit(OpCodes.Ldloc, vOne);
+                il.Emit(OpCodes.Call, AvxAndNot);
+                il.Emit(OpCodes.Stloc, dstHi);
+                break;
+
+            case GraphOp2.And:
+                EmitIntervalLogical(il, isAnd: true, inst.A, inst.B, flat, loLocs, hiLocs, vZero, vOne, vTmp0, vTmp1, vTmp2, vTmp3, skipMaskLoc, dstLo, dstHi);
+                break;
+
+            case GraphOp2.Or:
+                EmitIntervalLogical(il, isAnd: false, inst.A, inst.B, flat, loLocs, hiLocs, vZero, vOne, vTmp0, vTmp1, vTmp2, vTmp3, skipMaskLoc, dstLo, dstHi);
+                break;
+
+            case GraphOp2.Select:
+                EmitIntervalSelect(il, inst.A, inst.B, inst.C, flat, loLocs, hiLocs, vZero, vOne, vTmp0, vTmp1, vTmp2, skipMaskLoc, dstLo, dstHi);
+                break;
+
+            case GraphOp2.Noise2D:
+            case GraphOp2.Noise3D:
+                // EvalIntervalNoise{2D|3D}Affine8(templates + firstOctave, origins + firstOctave, octCount, cx, cy, cz, halfExt, out dstLo, out dstHi)
+                il.Emit(OpCodes.Ldarg_0);
+                if (inst.FirstOctave != 0) { il.Emit(OpCodes.Ldc_I4, inst.FirstOctave * TemplateSize); il.Emit(OpCodes.Add); }
+                il.Emit(OpCodes.Ldarg_1);
+                if (inst.FirstOctave != 0) { il.Emit(OpCodes.Ldc_I4, inst.FirstOctave * OriginSize); il.Emit(OpCodes.Add); }
+                il.Emit(OpCodes.Ldc_I4, inst.OctaveCount);
+                il.Emit(OpCodes.Ldloc, vXLo);
+                il.Emit(OpCodes.Ldloc, vHalfExt);
+                il.Emit(OpCodes.Call, AvxAdd);
+                il.Emit(OpCodes.Ldloc, vYLo);
+                il.Emit(OpCodes.Ldloc, vHalfExt);
+                il.Emit(OpCodes.Call, AvxAdd);
+                il.Emit(OpCodes.Ldloc, vCz!);
+                il.Emit(OpCodes.Ldloc, halfExtScalar);
+                il.Emit(OpCodes.Ldloca, dstLo);
+                il.Emit(OpCodes.Ldloca, dstHi);
+                MethodInfo noiseHelper = inst.Op == GraphOp2.Noise2D
+                    ? EvalIntervalNoise2DAffine8Helper
+                    : inst.NoiseType switch
+                    {
+                        NoiseType2.Gradient => EvalIntervalGrad3Affine8Helper,
+                        NoiseType2.Simplex => EvalIntervalSimplex3Affine8Helper,
+                        _ => EvalIntervalNoise3DAffine8Helper
+                    };
+                il.Emit(OpCodes.Call, noiseHelper);
+                break;
+        }
+    }
+
+    private static void EmitIntervalMultiply(
+        ILGenerator il, int a, int b,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat, LocalBuilder?[] loLocs, LocalBuilder?[] hiLocs,
+        LocalBuilder vZero, LocalBuilder vOne,
+        LocalBuilder vTmp0, LocalBuilder vTmp1, LocalBuilder vTmp2,
+        LocalBuilder dstLo, LocalBuilder dstHi)
+    {
+        if (a == b)
+        {
+            // Square: hasZero = (aLo <= 0) & (aHi >= 0); m1 = aLo*aLo, m2 = aHi*aHi; lo = AndNot(hasZero, Min(m1, m2)), hi = Max(m1, m2)
+            EmitLoadIntervalSide(il, a, false, flat, loLocs, hiLocs, vZero, vOne);
+            il.Emit(OpCodes.Ldloc, vZero);
+            il.Emit(OpCodes.Call, AvxCmpLe);
+            EmitLoadIntervalSide(il, a, true, flat, loLocs, hiLocs, vZero, vOne);
+            il.Emit(OpCodes.Ldloc, vZero);
+            il.Emit(OpCodes.Call, AvxCmpGe);
+            il.Emit(OpCodes.Call, AvxAnd);
+            il.Emit(OpCodes.Stloc, vTmp2);
+
+            EmitLoadIntervalSide(il, a, false, flat, loLocs, hiLocs, vZero, vOne);
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Call, AvxMul);
+            il.Emit(OpCodes.Stloc, vTmp0);
+
+            EmitLoadIntervalSide(il, a, true, flat, loLocs, hiLocs, vZero, vOne);
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Call, AvxMul);
+            il.Emit(OpCodes.Stloc, vTmp1);
+
+            il.Emit(OpCodes.Ldloc, vTmp2);
+            il.Emit(OpCodes.Ldloc, vTmp0);
+            il.Emit(OpCodes.Ldloc, vTmp1);
+            il.Emit(OpCodes.Call, AvxMin);
+            il.Emit(OpCodes.Call, AvxAndNot);
+            // Leave lo on eval stack so dstLo aliasing vTmp0 cannot clobber vTmp0 before AvxMax!
+
+            il.Emit(OpCodes.Ldloc, vTmp0);
+            il.Emit(OpCodes.Ldloc, vTmp1);
+            il.Emit(OpCodes.Call, AvxMax);
+            il.Emit(OpCodes.Stloc, dstHi);
+            il.Emit(OpCodes.Stloc, dstLo);
+            return;
+        }
+
+        if (flat[b].Op == GraphOp2.Constant || flat[a].Op == GraphOp2.Constant)
+        {
+            int varId = flat[b].Op == GraphOp2.Constant ? a : b;
+            float k = flat[b].Op == GraphOp2.Constant ? flat[b].Constant : flat[a].Constant;
+            if (k >= 0f)
+            {
+                EmitLoadIntervalSide(il, varId, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Ldc_R4, k);
+                il.Emit(OpCodes.Call, VecCreateF);
+                il.Emit(OpCodes.Call, AvxMul);
+                il.Emit(OpCodes.Stloc, dstLo);
+
+                EmitLoadIntervalSide(il, varId, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Ldc_R4, k);
+                il.Emit(OpCodes.Call, VecCreateF);
+                il.Emit(OpCodes.Call, AvxMul);
+                il.Emit(OpCodes.Stloc, dstHi);
+            }
+            else
+            {
+                EmitLoadIntervalSide(il, varId, true, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Ldc_R4, k);
+                il.Emit(OpCodes.Call, VecCreateF);
+                il.Emit(OpCodes.Call, AvxMul);
+                il.Emit(OpCodes.Stloc, vTmp2);
+
+                EmitLoadIntervalSide(il, varId, false, flat, loLocs, hiLocs, vZero, vOne);
+                il.Emit(OpCodes.Ldc_R4, k);
+                il.Emit(OpCodes.Call, VecCreateF);
+                il.Emit(OpCodes.Call, AvxMul);
+                il.Emit(OpCodes.Stloc, dstHi);
+
+                il.Emit(OpCodes.Ldloc, vTmp2);
+                il.Emit(OpCodes.Stloc, dstLo);
+            }
+            return;
+        }
+
+        EmitLoadIntervalSide(il, a, false, flat, loLocs, hiLocs, vZero, vOne);
+        EmitLoadIntervalSide(il, a, true, flat, loLocs, hiLocs, vZero, vOne);
+        EmitLoadIntervalSide(il, b, false, flat, loLocs, hiLocs, vZero, vOne);
+        EmitLoadIntervalSide(il, b, true, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Ldloca, dstLo);
+        il.Emit(OpCodes.Ldloca, dstHi);
+        il.Emit(OpCodes.Call, IntervalMultiplyHelper);
+    }
+
+    private static void EmitIntervalCompare(
+        ILGenerator il, int a, int b,
+        bool aTrueHi, bool bTrueHi, MethodInfo trueCmp,
+        bool aFalseHi, bool bFalseHi, MethodInfo falseCmp,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat, LocalBuilder?[] loLocs, LocalBuilder?[] hiLocs,
+        LocalBuilder vZero, LocalBuilder vOne, LocalBuilder vTmp0,
+        LocalBuilder dstLo, LocalBuilder dstHi)
+    {
+        EmitLoadIntervalSide(il, a, aTrueHi, flat, loLocs, hiLocs, vZero, vOne);
+        EmitLoadIntervalSide(il, b, bTrueHi, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Call, trueCmp);
+        il.Emit(OpCodes.Ldloc, vOne);
+        il.Emit(OpCodes.Call, AvxAnd);
+        il.Emit(OpCodes.Stloc, vTmp0);
+
+        EmitLoadIntervalSide(il, a, aFalseHi, flat, loLocs, hiLocs, vZero, vOne);
+        EmitLoadIntervalSide(il, b, bFalseHi, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Call, falseCmp);
+        il.Emit(OpCodes.Ldloc, vOne);
+        il.Emit(OpCodes.Call, AvxAndNot);
+        il.Emit(OpCodes.Stloc, dstHi);
+
+        il.Emit(OpCodes.Ldloc, vTmp0);
+        il.Emit(OpCodes.Stloc, dstLo);
+    }
+
+    private static void EmitIntervalTruthMasks(
+        ILGenerator il, int id,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat, LocalBuilder?[] loLocs, LocalBuilder?[] hiLocs,
+        LocalBuilder vZero, LocalBuilder vOne, LocalBuilder outTrueMask, LocalBuilder outFalseMask)
+    {
+        // outTrueMask = (lo > 0) | (hi < 0)
+        EmitLoadIntervalSide(il, id, false, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Ldloc, vZero);
+        il.Emit(OpCodes.Call, AvxCmpGt);
+        EmitLoadIntervalSide(il, id, true, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Ldloc, vZero);
+        il.Emit(OpCodes.Call, AvxCmpLt);
+        il.Emit(OpCodes.Call, AvxOr);
+        il.Emit(OpCodes.Stloc, outTrueMask);
+
+        // outFalseMask = (lo == 0) & (hi == 0)
+        EmitLoadIntervalSide(il, id, false, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Ldloc, vZero);
+        il.Emit(OpCodes.Call, AvxCmpEq);
+        EmitLoadIntervalSide(il, id, true, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Ldloc, vZero);
+        il.Emit(OpCodes.Call, AvxCmpEq);
+        il.Emit(OpCodes.Call, AvxAnd);
+        il.Emit(OpCodes.Stloc, outFalseMask);
+    }
+
+    private static void EmitIntervalLogical(
+        ILGenerator il, bool isAnd, int a, int b,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat, LocalBuilder?[] loLocs, LocalBuilder?[] hiLocs,
+        LocalBuilder vZero, LocalBuilder vOne,
+        LocalBuilder vTmp0, LocalBuilder vTmp1, LocalBuilder vTmp2, LocalBuilder vTmp3,
+        LocalBuilder? skipMaskLoc, LocalBuilder dstLo, LocalBuilder dstHi)
+    {
+        Label? done = null;
+        if (skipMaskLoc is not null && b < 64)
+        {
+            Label evalBoth = il.DefineLabel();
+            done = il.DefineLabel();
+            il.Emit(OpCodes.Ldloc, skipMaskLoc);
+            il.Emit(OpCodes.Ldc_I8, unchecked((long)(1UL << b)));
+            il.Emit(OpCodes.And);
+            il.Emit(OpCodes.Brfalse, evalBoth);
+            il.Emit(OpCodes.Ldloc, isAnd ? vZero : vOne);
+            il.Emit(OpCodes.Stloc, dstLo);
+            il.Emit(OpCodes.Ldloc, isAnd ? vZero : vOne);
+            il.Emit(OpCodes.Stloc, dstHi);
+            il.Emit(OpCodes.Br, done.Value);
+            il.MarkLabel(evalBoth);
+        }
+
+        EmitIntervalTruthMasks(il, a, flat, loLocs, hiLocs, vZero, vOne, vTmp0, vTmp1);
+        EmitIntervalTruthMasks(il, b, flat, loLocs, hiLocs, vZero, vOne, vTmp2, vTmp3);
+
+        // And: resTrue = aTrue & bTrue, resFalse = aFalse | bFalse
+        // Or:  resTrue = aTrue | bTrue, resFalse = aFalse & bFalse
+        il.Emit(OpCodes.Ldloc, vTmp0);
+        il.Emit(OpCodes.Ldloc, vTmp2);
+        il.Emit(OpCodes.Call, isAnd ? AvxAnd : AvxOr);
+        il.Emit(OpCodes.Ldloc, vOne);
+        il.Emit(OpCodes.Call, AvxAnd);
+        il.Emit(OpCodes.Stloc, dstLo);
+
+        il.Emit(OpCodes.Ldloc, vTmp1);
+        il.Emit(OpCodes.Ldloc, vTmp3);
+        il.Emit(OpCodes.Call, isAnd ? AvxOr : AvxAnd);
+        il.Emit(OpCodes.Ldloc, vOne);
+        il.Emit(OpCodes.Call, AvxAndNot);
+        il.Emit(OpCodes.Stloc, dstHi);
+
+        if (done.HasValue)
+            il.MarkLabel(done.Value);
+    }
+
+    private static void EmitIntervalSelect(
+        ILGenerator il, int cond, int ifTrue, int ifFalse,
+        ReadOnlySpan<CompiledGraph2.FlatInst> flat, LocalBuilder?[] loLocs, LocalBuilder?[] hiLocs,
+        LocalBuilder vZero, LocalBuilder vOne,
+        LocalBuilder vTmp0, LocalBuilder vTmp1, LocalBuilder vTmp2,
+        LocalBuilder? skipMaskLoc, LocalBuilder dstLo, LocalBuilder dstHi)
+    {
+        Label? done = null;
+        if (skipMaskLoc is not null && ifTrue < 64 && ifFalse < 64)
+        {
+            Label checkTrueSkipped = il.DefineLabel();
+            Label doBlend = il.DefineLabel();
+            done = il.DefineLabel();
+
+            il.Emit(OpCodes.Ldloc, skipMaskLoc);
+            il.Emit(OpCodes.Ldc_I8, unchecked((long)(1UL << ifFalse)));
+            il.Emit(OpCodes.And);
+            il.Emit(OpCodes.Brfalse, checkTrueSkipped);
+            EmitLoadIntervalSide(il, ifTrue, false, flat, loLocs, hiLocs, vZero, vOne);
+            il.Emit(OpCodes.Stloc, dstLo);
+            EmitLoadIntervalSide(il, ifTrue, true, flat, loLocs, hiLocs, vZero, vOne);
+            il.Emit(OpCodes.Stloc, dstHi);
+            il.Emit(OpCodes.Br, done.Value);
+
+            il.MarkLabel(checkTrueSkipped);
+            il.Emit(OpCodes.Ldloc, skipMaskLoc);
+            il.Emit(OpCodes.Ldc_I8, unchecked((long)(1UL << ifTrue)));
+            il.Emit(OpCodes.And);
+            il.Emit(OpCodes.Brfalse, doBlend);
+            EmitLoadIntervalSide(il, ifFalse, false, flat, loLocs, hiLocs, vZero, vOne);
+            il.Emit(OpCodes.Stloc, dstLo);
+            EmitLoadIntervalSide(il, ifFalse, true, flat, loLocs, hiLocs, vZero, vOne);
+            il.Emit(OpCodes.Stloc, dstHi);
+            il.Emit(OpCodes.Br, done.Value);
+
+            il.MarkLabel(doBlend);
+        }
+
+        EmitIntervalTruthMasks(il, cond, flat, loLocs, hiLocs, vZero, vOne, vTmp0, vTmp1);
+
+        // dstLo = Blend(Blend(Min(bLo, cLo), cLo, cFalse), bLo, cTrue) -> stage in vTmp2 in case dstLo aliases b/c
+        EmitLoadIntervalSide(il, ifTrue, false, flat, loLocs, hiLocs, vZero, vOne);
+        EmitLoadIntervalSide(il, ifFalse, false, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Call, AvxMin);
+        EmitLoadIntervalSide(il, ifFalse, false, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Ldloc, vTmp1);
+        il.Emit(OpCodes.Call, AvxBlendVar);
+        EmitLoadIntervalSide(il, ifTrue, false, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Ldloc, vTmp0);
+        il.Emit(OpCodes.Call, AvxBlendVar);
+        il.Emit(OpCodes.Stloc, vTmp2);
+
+        // dstHi = Blend(Blend(Max(bHi, cHi), cHi, cFalse), bHi, cTrue)
+        EmitLoadIntervalSide(il, ifTrue, true, flat, loLocs, hiLocs, vZero, vOne);
+        EmitLoadIntervalSide(il, ifFalse, true, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Call, AvxMax);
+        EmitLoadIntervalSide(il, ifFalse, true, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Ldloc, vTmp1);
+        il.Emit(OpCodes.Call, AvxBlendVar);
+        EmitLoadIntervalSide(il, ifTrue, true, flat, loLocs, hiLocs, vZero, vOne);
+        il.Emit(OpCodes.Ldloc, vTmp0);
+        il.Emit(OpCodes.Call, AvxBlendVar);
+        il.Emit(OpCodes.Stloc, dstHi);
+
+        il.Emit(OpCodes.Ldloc, vTmp2);
+        il.Emit(OpCodes.Stloc, dstLo);
+
+        if (done.HasValue)
+            il.MarkLabel(done.Value);
+    }
+
+    private static void EmitUpdateIntervalSkipMask(
+        ILGenerator il, LocalBuilder loLoc, LocalBuilder hiLoc, LocalBuilder vZero,
+        LocalBuilder skipMaskLoc, ulong skipZero, ulong skipNonZero)
+    {
+        Label done = il.DefineLabel();
+        if (skipZero != 0UL)
+        {
+            Label notAllZero = il.DefineLabel();
+            il.Emit(OpCodes.Ldloc, loLoc);
+            il.Emit(OpCodes.Ldloc, vZero);
+            il.Emit(OpCodes.Call, AvxCmpEq);
+            il.Emit(OpCodes.Ldloc, hiLoc);
+            il.Emit(OpCodes.Ldloc, vZero);
+            il.Emit(OpCodes.Call, AvxCmpEq);
+            il.Emit(OpCodes.Call, AvxAnd);
+            il.Emit(OpCodes.Call, AvxMoveMask);
+            il.Emit(OpCodes.Ldc_I4, 0xFF);
+            il.Emit(OpCodes.Bne_Un, notAllZero);
+            il.Emit(OpCodes.Ldloc, skipMaskLoc);
+            il.Emit(OpCodes.Ldc_I8, unchecked((long)skipZero));
+            il.Emit(OpCodes.Or);
+            il.Emit(OpCodes.Stloc, skipMaskLoc);
+            il.Emit(OpCodes.Br, done);
+            il.MarkLabel(notAllZero);
+        }
+
+        if (skipNonZero != 0UL)
+        {
+            il.Emit(OpCodes.Ldloc, loLoc);
+            il.Emit(OpCodes.Ldloc, vZero);
+            il.Emit(OpCodes.Call, AvxCmpGt);
+            il.Emit(OpCodes.Ldloc, hiLoc);
+            il.Emit(OpCodes.Ldloc, vZero);
+            il.Emit(OpCodes.Call, AvxCmpLt);
+            il.Emit(OpCodes.Call, AvxOr);
+            il.Emit(OpCodes.Call, AvxMoveMask);
+            il.Emit(OpCodes.Ldc_I4, 0xFF);
+            il.Emit(OpCodes.Bne_Un, done);
+            il.Emit(OpCodes.Ldloc, skipMaskLoc);
+            il.Emit(OpCodes.Ldc_I8, unchecked((long)skipNonZero));
+            il.Emit(OpCodes.Or);
+            il.Emit(OpCodes.Stloc, skipMaskLoc);
+        }
+
+        il.MarkLabel(done);
     }
 
     private static void EmitRowBaseScalar(
